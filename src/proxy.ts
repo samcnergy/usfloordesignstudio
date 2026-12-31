@@ -8,7 +8,7 @@ export async function proxy(req: NextRequest) {
   const path = req.nextUrl.pathname;
 
   // The sandbox runs without a database and only exists in development.
-  if (path.startsWith("/sandbox") && process.env.NODE_ENV !== "production") return NextResponse.next();
+  if ((path.startsWith("/sandbox") || path === "/api/read-drawing") && process.env.NODE_ENV !== "production") return NextResponse.next();
 
   const res = NextResponse.next({ request: req });
   const supabase = createServerClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!, {

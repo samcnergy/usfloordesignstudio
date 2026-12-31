@@ -280,6 +280,8 @@ export interface DesignData {
   crown: number;
   countertopId: string | null;
   photos: DesignPhoto[];
+  fromDrawing?: boolean; // the room came from a photo of a hand drawing
+  drawingUrl?: string; // that photo, kept for reference; never printed
   extras: ExtraItem[];
   // The 3D view: how it is turned and tilted, and line drawing or color. Printed as set.
   view3d?: { turn: number; tilt: number; look: "line" | "color" };

@@ -49,7 +49,7 @@ export function KitchenWizard({ design, catalog, onDone, onClose }: {
   onDone: (design: DesignData, notes: string[]) => void; onClose: () => void;
 }) {
   const [step, setStep] = useState(0);
-  const [spec, setSpec] = useState<WizardSpec>(() => defaultSpec("L", { lineId: design.lineId, finishId: design.finishId, countertopId: design.countertopId }));
+  const [spec, setSpec] = useState<WizardSpec>(() => defaultSpec("L", { ...(design.fromDrawing ? { width: design.room.walls[0].length, depth: design.room.walls[1].length, ceiling: design.room.ceiling } : {}), lineId: design.lineId, finishId: design.finishId, countertopId: design.countertopId }));
   const set = (patch: Partial<WizardSpec>) => setSpec((s) => ({ ...s, ...patch }));
   const walls = CABINET_WALLS[spec.shape];
   const plainWalls = ["A", "B", "C", "D"].filter((w) => !walls.includes(w));

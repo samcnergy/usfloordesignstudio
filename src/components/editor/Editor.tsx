@@ -50,6 +50,7 @@ import { useHistory } from "@/lib/useHistory";
 import { fmtIn, snap } from "@/lib/units";
 import { DrawRoom } from "./DrawRoom";
 import { LengthInput } from "./LengthInput";
+import { DrawingUpload } from "./DrawingUpload";
 import { RoomPanel } from "./RoomPanel";
 
 type Meta = Pick<DesignRecord, "name" | "customer_name" | "customer_phone" | "customer_address" | "designer_name" | "notes">;
@@ -218,6 +219,7 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
   // What "Fill this wall" placed, in plain words, kept until the designer closes it.
   const [fillNotes, setFillNotes] = useState<string[] | null>(null);
   const [wizard, setWizard] = useState(false);
+  const [sketch, setSketch] = useState<File | null>(null);
   const [help, setHelp] = useState(false);
   const bath = isBath(design);
   const kind = ROOM_NAME[roomTypeOf(design)].toLowerCase();
@@ -1081,10 +1083,10 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
                   {runs.filter((x) => tab === "cabinets" || (x.wall && !x.open)).map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
                 </select>
               </label>
-              {tab === "cabinets" && design.items.length === 0 && (
+              {tab === "cabinets" && design.items.length === 0 && !design.fromDrawing && (
                 <button className="btn btn-primary btn-fill" onClick={() => setWizard(true)}>Lay out the {kind} for me</button>
               )}
-              {tab === "cabinets" && design.items.length > 0 && !bath && isWall(design.room, activeRunValid) && (
+              {tab === "cabinets" && (design.items.length > 0 || design.fromDrawing) && !bath && isWall(design.room, activeRunValid) && (
                 <button className="btn btn-secondary btn-fill" onClick={fillActiveWall} title="Fills the empty parts of this wall with standard cabinets and fillers. Nothing already placed moves.">
                   Fill {wallLabel(design.room, activeRunValid)} with cabinets
                 </button>
@@ -1114,6 +1116,17 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
 
           {tab === "room" && (
             <div className="panel-scroll">
+              {fillNotes && (
+                <div className="fill-notes" role="status">
+                  {fillNotes.map((n, i) => <p key={i}>{n}</p>)}
+                  <button className="btn btn-ghost btn-small" onClick={() => setFillNotes(null)}>OK</button>
+                </div>
+              )}
+              <label className="btn btn-primary upload-btn">{design.fromDrawing ? "Read another hand drawing" : "Upload a hand drawing"}
+                <input type="file" accept="image/*" onChange={(e) => { const f = e.target.files?.[0]; if (f) setSketch(f); e.target.value = ""; }} />
+              </label>
+              {design.drawingUrl && <a className="link-btn" href={design.drawingUrl} target="_blank" rel="noreferrer">See the hand drawing</a>}
+              {(design.items.length > 0 || design.openings.length > 0) && <span className="muted">A new drawing replaces this room and everything in it. Undo brings it back.</span>}
               <div className="field">
                 <span className="field-label">This is a</span>
                 <div className="chips">
@@ -1123,7 +1136,7 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
                 </div>
               </div>
               <button className="btn btn-secondary" onClick={() => setWizard(true)}>
-                {design.items.length ? "Start over with the wizard" : `Lay out the ${kind} for me`}
+                {design.items.length || design.fromDrawing ? "Start over with the wizard" : `Lay out the ${kind} for me`}
               </button>
               <h3 className="cat-title">Doors and windows</h3>
               <p className="muted">Pick a wall in the drawing, then add. New ones go on {runLabel(design, isWall(design.room, activeRunValid) ? activeRunValid : firstWall)}.</p>
@@ -1472,9 +1485,15 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
       )}
 
       {starting && (
-        <div className="preview-back wiz-back" role="dialog" aria-modal="true" aria-label="What are you designing?">
+        <div className="preview-back wiz-back" role="dialog" aria-modal="true" aria-label="Start a design">
           <div className="wiz-body start">
-            <h1 className="page-title">What are you designing?</h1>
+            <h1 className="page-title">Start with your hand drawing</h1>
+            <label className="wiz-choice start-choice start-upload">
+              <b>Upload or take a photo of it</b>
+              <span className="muted">The room is drawn to scale from the dimensions you wrote, even if the drawing is not to scale.</span>
+              <input type="file" accept="image/*" onChange={(e) => { const f = e.target.files?.[0]; if (f) setSketch(f); e.target.value = ""; }} />
+            </label>
+            <h2 className="start-or">No drawing? Design it here</h2>
             <div className="wiz-grid">
               {([["kitchen", "Kitchen", "Cabinets, appliances, counters"], ["bathroom", "Bathroom", "Shower or tub, toilet, vanity"], ["shower", "Shower only", "Size, tile, glass and plumbing"]] as const).map(([t, name, sub]) => (
                 <button key={t} className="wiz-choice start-choice" onClick={() => startAs(t, true)}>
@@ -1489,6 +1508,20 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
             <div><Link href={backHref} className="link-btn">Back to designs</Link></div>
           </div>
         </div>
+      )}
+
+      {sketch && (
+        <DrawingUpload first={sketch} design={design} catalog={activeCatalog} uploadPhoto={uploadPhoto} onClose={() => setSketch(null)}
+          onDone={(built, notes) => {
+            apply(() => built);
+            setAsked(true);
+            setSketch(null);
+            setTab("room");
+            setView("plan");
+            setSelectedId(null);
+            setActiveRun("A");
+            setFillNotes(["Your room is drawn to scale. Check the doors and windows, then go on to Layout.", ...notes]);
+          }} />
       )}
 
       {wizard && bath && (
