@@ -17,8 +17,9 @@ Next.js 16 (App Router), React 19, TypeScript strict, Supabase (Postgres, Auth, 
 | `src/lib/types.ts` | Design data model. All lengths are inches. |
 | `src/lib/geometry.ts` | Walls and islands as "runs", placement, overlap and blocking checks, shop labels (B24, W3030). |
 | `src/lib/place.ts` | Moving pieces: sliding along a wall, lifting one onto the open floor, turning a run, and joining a wall again. |
+| `src/lib/free.ts` | Putting things anywhere: a piece dropped or dragged near a wall goes against it, otherwise it stands free. Doors and outlets find the nearest wall. Walls inside the room (`partitions`), the pencil's snapping, and moving plan notes. |
 | `src/lib/plan.ts` | The printed plan's K&B conventions: hidden and object lines, countertop outlines, appliance doors open, centerlines, opening stops, and the clockwise numbering order. |
-| `src/lib/mep.ts` | The electrical, lighting and plumbing plan: symbol kinds, the automatic layout (counter outlets, appliance hook-ups, lights, switches), moving symbols. Drawn by `components/drawing/MepSymbols.tsx`, edited on the Electrical tab (`MepPanel.tsx`). |
+| `src/lib/mep.ts` | The electrical, lighting and plumbing plan: symbol kinds, the automatic layout (counter outlets, appliance hook-ups, lights, switches), moving symbols. Drawn by `components/drawing/MepSymbols.tsx`, edited in the right panel (`MepPanel.tsx`). |
 | `src/lib/finishes.ts` | Finish plan and schedule: the finishes picked on the Finishes tab, their keys (T-01, P-01), and quantities worked out from the room. Drawn by `components/drawing/FinishSymbols.tsx`. |
 | `src/lib/demo.ts` | Demolition and construction plan: what comes out (Room tab), new walls and openings, blocking for the wall cabinets, D-1/W-1 keys. |
 | `src/lib/countertop.ts` | Countertop plan: sink cutouts and faucet holes from the sink and faucet sizes on the Finishes tab, counter runs, and the clear opening at each range. |
@@ -32,7 +33,11 @@ Next.js 16 (App Router), React 19, TypeScript strict, Supabase (Postgres, Auth, 
 | `src/lib/data.ts` | Every database read and write. |
 | `src/components/drawing/` | Top view (`PlanView`), front views (`ElevationView`, `CabinetFront`), dimension strings, fills. |
 | `src/components/drawing/View3D.tsx` | 3D view: the kitchen as a line drawing (or in color), turned and tilted; each cabinet front is the front-view drawing laid on its face. `scripts/render-3d-sample.tsx` draws a sample kitchen to an SVG. |
-| `src/components/editor/Editor.tsx` | The designer screen: panels, dragging, drag from the catalog, the selection buttons (duplicate, copy, paste, turn, delete), undo, keyboard, autosave. |
+| `src/components/editor/Editor.tsx` | The designer, one screen: the menu on the left, the drawing in the middle, the selected thing on the right. Dragging, tools, undo, keyboard, autosave. |
+| `src/components/editor/ItemMenu.tsx` | The left menu: everything that can go in a design, dragged onto the drawing or clicked. |
+| `src/components/editor/Pencil.tsx` | The pencil for walls inside the room, and the measuring tool. |
+| `src/components/editor/SurfaceInspector.tsx` | Right panel for floor and wall finishes, inner walls and notes. |
+| `src/components/drawing/NotesLayer.tsx` | Numbered notes with arrows, words and measurements on the plan. Numbered notes print beside the floor plan. |
 | `src/components/editor/KitchenWizard.tsx` | The five-step kitchen wizard screen. |
 | `src/components/editor/RoomPanel.tsx` | Room tab: ceiling, wall thickness, and the walls with their lengths, corners and open sides. |
 | `src/components/editor/DrawRoom.tsx` | Draw walls: click each corner in the top view, or type a length (and corner angle) and press Enter. |
@@ -46,6 +51,8 @@ Next.js 16 (App Router), React 19, TypeScript strict, Supabase (Postgres, Auth, 
 ### Coordinates
 
 The top view has x to the right and y down, with the origin at the left end of Wall A. A room is a list of walls walked clockwise, each with a length, the corner angle inside the room at its end (90 normal, 270 the inside corner of an L, 135 a cut corner) and an open flag for a side with no wall. The last wall always closes the shape, so its length and the corners around it are worked out (`roomShape` in `geometry.ts`). Walls keep a stable id and get their letter from their position. A room drawn with the mouse that has no level top wall keeps its angle in `rotation`, the direction of Wall A. Designs saved before this stored only width and depth; `normalizeRoom` turns those into walls A to D.
+
+A wall inside the room is a `Partition`, a line down its middle with a thickness. Each of its two faces is a run (`<id>:a` and `<id>:b`), so cabinets, doors and outlets go on it like on any other wall. An opening is stored on one face and shows on both.
 
 Each wall or island is a run with an origin at its left end (as seen standing in the room facing it), a direction `u` along the run and a direction `n` into the room. A cabinet's position is its offset along the run, so walls and islands share one placement model, and a front view's x axis is simply that offset.
 

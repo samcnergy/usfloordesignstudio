@@ -7,7 +7,7 @@
 
 import type { PointerEvent as ReactPointerEvent, ReactNode } from "react";
 import { MEP_KINDS, mepPoint, type MepItem, type MepKind } from "@/lib/mep";
-import { insideRoom, pointsAttr, roomShape, type Vec } from "@/lib/geometry";
+import { insideRoom, pointsAttr, nearestWall, type Vec } from "@/lib/geometry";
 import type { DesignData } from "@/lib/types";
 
 const INK = "#000000";
@@ -125,14 +125,7 @@ export function mepGlyph(kind: MepKind, p: Vec, n: Vec, u: Vec, r: number, extra
 
 /** The direction "into the room" for a piece that is not on a wall: from the nearest wall. */
 function nearestWallDirs(design: DesignData, p: Vec): { n: Vec; u: Vec } {
-  let best: { n: Vec; u: Vec; d: number } | null = null;
-  for (const w of roomShape(design.room).walls) {
-    const dx = p.x - w.origin.x, dy = p.y - w.origin.y;
-    const s = Math.max(0, Math.min(w.length, dx * w.u.x + dy * w.u.y));
-    const q = { x: w.origin.x + w.u.x * s, y: w.origin.y + w.u.y * s };
-    const d = Math.hypot(q.x - p.x, q.y - p.y);
-    if (!best || d < best.d) best = { n: w.n, u: w.u, d };
-  }
+  const best = nearestWall(design, p)?.frame;
   return best ?? { n: { x: 0, y: 1 }, u: { x: 1, y: 0 } };
 }
 

@@ -19,6 +19,7 @@ const fixture = (id: string, sku: string, name: string, style: Style, width: num
 
 const SHOWERS: [number, number][] = [[36, 36], [42, 36], [48, 36], [60, 32], [60, 36], [60, 42], [72, 36], [72, 42]];
 const TUBS: [number, number][] = [[60, 30], [60, 32], [66, 32], [72, 36]];
+const VANITY_BASES = [24, 30, 36, 48, 60];
 const MIRRORS = [24, 30, 36, 48, 60, 72];
 
 export const FIXTURES: Product[] = [
@@ -29,12 +30,14 @@ export const FIXTURES: Product[] = [
   fixture("toilet", "TOILET", "Toilet, elongated", "toilet", 18, 29, 30, 40),
   fixture("toilet-round", "TOILET", "Toilet, round front", "toilet", 18, 27, 30, 41),
   fixture("pedestal", "SINK", "Pedestal sink", "pedestal_sink", 24, 20, 34, 50),
+  ...VANITY_BASES.map((w, i): Product => ({ ...fixture(`vanity-${w}`, `VANITY${w}`, `Vanity without a sink, ${w} wide`, "base", w, 21, 34.5, 45 + i), category: "vanity", doors: w < 30 ? 1 : 2, drawers: 0, shelves: 1 })),
+  fixture("sink", "SINK", "Bathroom sink", "sink", 19, 17, 6, 52, 28),
   ...MIRRORS.map((w, i) => fixture(`mirror-${w}`, "MIRROR", `Mirror, ${w} wide`, "mirror", w, 1, 36, 60 + i, 42)),
 ];
 
 /** One of each kind for the list; the other sizes are one click away once it is placed. */
-export const FIXTURE_PICKS = ["fx-shower-60x36", "fx-tub-60x32", "fx-tub-free-60", "fx-toilet", "fx-pedestal", "fx-mirror-30"];
-export const PICK_NAME: Record<string, string> = { "fx-shower-60x36": "Stand-up shower", "fx-tub-60x32": "Bathtub, with a shower over it", "fx-tub-free-60": "Freestanding tub", "fx-toilet": "Toilet", "fx-pedestal": "Pedestal sink", "fx-mirror-30": "Mirror" };
+export const FIXTURE_PICKS = ["fx-shower-60x36", "fx-tub-60x32", "fx-tub-free-60", "fx-toilet", "fx-vanity-36", "fx-sink", "fx-pedestal", "fx-mirror-30"];
+export const PICK_NAME: Record<string, string> = { "fx-shower-60x36": "Stand-up shower", "fx-tub-60x32": "Bathtub", "fx-tub-free-60": "Freestanding tub", "fx-toilet": "Toilet", "fx-vanity-36": "Vanity, no sink", "fx-sink": "Sink", "fx-pedestal": "Pedestal sink", "fx-mirror-30": "Mirror" };
 
 export function withFixtures(c: Catalog): Catalog {
   if (c.lines.some((l) => l.id === FIXTURE_LINE)) return c;

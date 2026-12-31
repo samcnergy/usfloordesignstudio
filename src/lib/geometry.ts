@@ -10,7 +10,7 @@
 // by offset along u, so walls and islands share one placement model.
 
 import { bathProblems } from "./bath";
-import type { DesignData, Island, Opening, PlacedItem, Room, Wall, WallId } from "./types";
+import type { DesignData, Island, Opening, Partition, PlacedItem, Room, Wall, WallId } from "./types";
 import { liveOpenings } from "./types";
 
 export interface Vec {
@@ -27,6 +27,9 @@ export interface RunFrame {
   n: Vec;
   length: number;
   open?: boolean;
+  /** One face of a wall inside the room: that wall's id and thickness. */
+  partition?: string;
+  thickness?: number;
 }
 
 export interface Rect {
@@ -281,14 +284,81 @@ export function islandFrame(design: DesignData, island: Island): RunFrame {
   };
 }
 
+// ---------- walls inside the room ----------
+
+const FACE = /:(a|b)$/;
+export const partitionLength = (p: Partition) => Math.hypot(p.x1 - p.x0, p.y1 - p.y0);
+
+/** The two faces of an inner wall, as runs: face a looks one way, face b the other. */
+export function partitionFaces(design: DesignData, p: Partition): [RunFrame, RunFrame] {
+  const length = partitionLength(p);
+  const u = length > EPS ? { x: (p.x1 - p.x0) / length, y: (p.y1 - p.y0) / length } : { x: 1, y: 0 };
+  const n = { x: -u.y, y: u.x };
+  const h = p.thickness / 2;
+  const label = `Inner wall ${(design.partitions ?? []).findIndex((x) => x.id === p.id) + 1}`;
+  const base = { kind: "wall" as const, length, partition: p.id, thickness: p.thickness };
+  return [
+    { ...base, id: `${p.id}:a`, label, origin: { x: p.x0 + n.x * h, y: p.y0 + n.y * h }, u, n },
+    { ...base, id: `${p.id}:b`, label: `${label}, other side`, origin: { x: p.x1 - n.x * h, y: p.y1 - n.y * h }, u: { x: -u.x, y: -u.y }, n: { x: -n.x, y: -n.y } },
+  ];
+}
+
+/** The floor an inner wall stands on. Where it meets the end of another one, it runs on to fill the corner. */
+export function partitionQuad(design: DesignData, p: Partition): Vec[] {
+  const [a] = partitionFaces(design, p);
+  const meets = (x: number, y: number) => (design.partitions ?? []).some((q) => q.id !== p.id && (Math.hypot(q.x0 - x, q.y0 - y) < 0.5 || Math.hypot(q.x1 - x, q.y1 - y) < 0.5));
+  const h = p.thickness / 2;
+  return runQuad(a, meets(p.x0, p.y0) ? -h : 0, a.length + (meets(p.x1, p.y1) ? h : 0), -p.thickness, 0);
+}
+
+/** Every wall a piece can go on: the walls of the room that are not open, then both faces of each inner wall. */
+export function solidWalls(design: DesignData): RunFrame[] {
+  return [...roomShape(design.room).walls.filter((w) => !w.open), ...(design.partitions ?? []).flatMap((p) => partitionFaces(design, p))];
+}
+
+/** The wall face nearest to a point: how far along it, how far out from it (negative: behind it), and the distance. */
+export function nearestWall(design: DesignData, p: Vec, within = Infinity): { frame: RunFrame; s: number; into: number; d: number } | null {
+  let best: { frame: RunFrame; s: number; into: number; d: number } | null = null;
+  for (const f of solidWalls(design)) {
+    const dx = p.x - f.origin.x;
+    const dy = p.y - f.origin.y;
+    const s = Math.max(0, Math.min(f.length, dx * f.u.x + dy * f.u.y));
+    const into = dx * f.n.x + dy * f.n.y;
+    const q = pointOn(f, s, 0);
+    const d = Math.hypot(q.x - p.x, q.y - p.y);
+    if (d <= within && (!best || d < best.d - EPS || (d < best.d + EPS && into > best.into))) best = { frame: f, s, into, d };
+  }
+  return best;
+}
+
+/** The other face of an inner wall, or null for a wall of the room. */
+export const otherFace = (run: string): string | null => (FACE.test(run) ? run.replace(FACE, (m) => (m === ":a" ? ":b" : ":a")) : null);
+
+/** The doors and windows seen on a run. One set from the other side of an inner wall is turned around to match. */
+export function openingsOn(design: DesignData, run: string): Opening[] {
+  const other = otherFace(run);
+  const len = other ? (runFrame(design, run)?.length ?? 0) : 0;
+  return liveOpenings(design).flatMap((o) =>
+    o.wall === run ? [o] : other && o.wall === other ? [{ ...o, wall: run, offset: len - o.offset - o.width, hinge: o.hinge === "left" ? "right" as const : "left" as const }] : []);
+}
+
+/** True when this floor area is inside the room and clear of the inner walls. */
+export function onOpenFloor(design: DesignData, q: Vec[]): boolean {
+  return q.every((p) => insideRoom(design.room, p)) && !(design.partitions ?? []).some((w) => quadsOverlap(q, partitionQuad(design, w)));
+}
+
 export function runFrame(design: DesignData, run: string): RunFrame | null {
   if (isWall(design.room, run)) return wallFrame(design.room, run);
+  if (FACE.test(run)) {
+    const p = design.partitions?.find((x) => x.id === run.slice(0, -2));
+    return p ? partitionFaces(design, p)[run.endsWith("a") ? 0 : 1] : null;
+  }
   const island = design.islands.find((i) => i.id === run);
   return island ? islandFrame(design, island) : null;
 }
 
 export function allFrames(design: DesignData): RunFrame[] {
-  return [...roomShape(design.room).walls, ...design.islands.map((i) => islandFrame(design, i))];
+  return [...roomShape(design.room).walls, ...(design.partitions ?? []).flatMap((p) => partitionFaces(design, p)), ...design.islands.map((i) => islandFrame(design, i))];
 }
 
 export function pointOn(frame: RunFrame, s: number, t: number): Vec {
@@ -402,6 +472,12 @@ export function openingSpan(op: Opening): [number, number] {
   return op.type === "window" ? [op.sill, op.sill + op.height] : [0, op.height];
 }
 
+/** The cabinet a drop-in sink sits in, or null when the sink hangs on the wall by itself. */
+export function sinkHost(design: DesignData, sink: PlacedItem): PlacedItem | null {
+  const c = sink.offset + sink.width / 2;
+  return design.items.find((i) => i.run === sink.run && i.id !== sink.id && i.mountHeight < 12 && ["base", "vanity"].includes(i.category) && c > i.offset && c < i.offset + i.width) ?? null;
+}
+
 export interface Problem {
   ids: string[];
   message: string;
@@ -409,7 +485,7 @@ export interface Problem {
 
 export function runLabel(design: DesignData, run: string): string {
   if (isWall(design.room, run)) return wallLabel(design.room, run);
-  return design.islands.find((i) => i.id === run)?.name ?? "Island";
+  return runFrame(design, run)?.label ?? "Island";
 }
 
 /** Everything that would not build as drawn: overlaps, pieces past a wall end, pieces blocking a door or window. */
@@ -454,9 +530,18 @@ export function findProblems(design: DesignData): Problem[] {
       if (!qa || !qb) continue;
       const [a0, a1] = verticalSpan(a);
       const [b0, b1] = verticalSpan(b);
+      if (a.style === "sink" ? sinkHost(design, a)?.id === b.id : b.style === "sink" && sinkHost(design, b)?.id === a.id) continue;
       if (spansOverlap(a0, a1, b0, b1) && quadsOverlap(qa, qb)) {
         problems.push({ ids: [a.id, b.id], message: `${itemLabel(a)} overlaps ${itemLabel(b)}` });
       }
+    }
+  }
+
+  for (const w of design.partitions ?? []) {
+    const body = partitionQuad(design, w);
+    for (const it of items) {
+      const q = quads.get(it.id);
+      if (q && quadsOverlap(q, body)) problems.push({ ids: [it.id], message: `${itemLabel(it)} runs into ${partitionFaces(design, w)[0].label}` });
     }
   }
 
@@ -468,9 +553,10 @@ export function findProblems(design: DesignData): Problem[] {
     }
     const [o0, o1] = openingSpan(op);
     for (const it of items) {
-      if (it.run !== op.wall) continue;
+      const here = it.run === op.wall ? op : it.run === otherFace(op.wall) ? openingsOn(design, it.run).find((o) => o.id === op.id) : undefined;
+      if (!here) continue;
       const [v0, v1] = verticalSpan(it);
-      if (spansOverlap(it.offset, it.offset + it.width, op.offset, op.offset + op.width) && spansOverlap(v0, v1, o0, o1)) {
+      if (spansOverlap(it.offset, it.offset + it.width, here.offset, here.offset + here.width) && spansOverlap(v0, v1, o0, o1)) {
         const what = op.type === "window" ? "window" : op.type === "door" ? "door" : "opening";
         problems.push({ ids: [it.id, op.id], message: `${itemLabel(it)} blocks the ${what} on ${f.label}` });
       }
@@ -505,15 +591,22 @@ export function itemLabel(item: Pick<PlacedItem, "code" | "style" | "category" |
   return `${item.code}${num(item.width)}${showHeight ? num(item.height) : ""}`;
 }
 
-/** First offset on the run where a piece of this width fits without hitting anything at the same height. */
 /**
  * The ends of a wall taken by the pieces on the walls either side that reach into the corner, at the
  * heights in `span`. Without this, a new piece could land inside the fridge or cabinets around a corner.
  */
 export function cornerTaken(design: DesignData, run: string, span: [number, number], ignoreId?: string): [number, number][] {
+  const out: [number, number][] = [];
+  // an inner wall standing against this one takes its thickness out of it
+  const own = runFrame(design, run);
+  for (const p of design.partitions ?? []) {
+    if (!own || own.partition === p.id) continue;
+    const at = partitionQuad(design, p).map((v) => ({ s: (v.x - own.origin.x) * own.u.x + (v.y - own.origin.y) * own.u.y, t: (v.x - own.origin.x) * own.n.x + (v.y - own.origin.y) * own.n.y }));
+    if (Math.min(...at.map((v) => v.t)) < 12 && Math.max(...at.map((v) => v.t)) > 0.5) out.push([Math.min(...at.map((v) => v.s)), Math.max(...at.map((v) => v.s))]);
+  }
   const walls = roomShape(design.room).walls;
   const i = walls.findIndex((w) => w.id === run);
-  if (i < 0) return [];
+  if (i < 0) return out;
   const frame = walls[i];
   const reach = (w: RunFrame, atEnd: boolean) => {
     if (w.open || w.id === run) return 0;
@@ -527,7 +620,6 @@ export function cornerTaken(design: DesignData, run: string, span: [number, numb
     }
     return d;
   };
-  const out: [number, number][] = [];
   const before = reach(walls[(i - 1 + walls.length) % walls.length], true);
   const after = reach(walls[(i + 1) % walls.length], false);
   if (before > 0) out.push([-1, before]);
@@ -535,6 +627,7 @@ export function cornerTaken(design: DesignData, run: string, span: [number, numb
   return out;
 }
 
+/** First offset on the run where a piece of this width fits without hitting anything at the same height. */
 export function firstFreeOffset(design: DesignData, run: string, width: number, span: [number, number], ignoreId?: string): number {
   const frame = runFrame(design, run);
   if (!frame) return 0;
@@ -544,9 +637,8 @@ export function firstFreeOffset(design: DesignData, run: string, width: number, 
     const [v0, v1] = verticalSpan(it);
     if (spansOverlap(v0, v1, span[0], span[1])) taken.push([it.offset, it.offset + it.width]);
   }
-  if (isWall(design.room, run)) {
-    for (const op of liveOpenings(design)) {
-      if (op.wall !== run) continue;
+  if (frame.kind === "wall") {
+    for (const op of openingsOn(design, run)) {
       const [o0, o1] = openingSpan(op);
       if (spansOverlap(o0, o1, span[0], span[1])) taken.push([op.offset, op.offset + op.width]);
     }
@@ -565,24 +657,23 @@ export function firstFreeOffset(design: DesignData, run: string, width: number, 
  * The free offset on the run nearest to where a piece was dropped (owner, 2026-11-21: drag from the
  * catalog). A spot that would hit something at the same height slides to the closest one that does not.
  */
-export function nearestFreeOffset(design: DesignData, run: string, width: number, span: [number, number], desired: number): number | null {
+export function nearestFreeOffset(design: DesignData, run: string, width: number, span: [number, number], desired: number, ignore?: Set<string>): number | null {
   const frame = runFrame(design, run);
   if (!frame) return Math.max(0, desired);
   const taken: [number, number][] = [];
   for (const it of design.items) {
-    if (it.run !== run) continue;
+    if (it.run !== run || ignore?.has(it.id)) continue;
     const [v0, v1] = verticalSpan(it);
     if (spansOverlap(v0, v1, span[0], span[1])) taken.push([it.offset, it.offset + it.width]);
   }
-  const wall = isWall(design.room, run);
+  const wall = frame.kind === "wall";
   if (wall) {
-    for (const op of liveOpenings(design)) {
-      if (op.wall !== run) continue;
+    for (const op of openingsOn(design, run)) {
       const [o0, o1] = openingSpan(op);
       if (spansOverlap(o0, o1, span[0], span[1])) taken.push([op.offset, op.offset + op.width]);
     }
   }
-  if (wall) taken.push(...cornerTaken(design, run, span));
+  if (wall) taken.push(...cornerTaken(design, run, span, ignore ? [...ignore][0] : undefined));
   const max = wall ? frame.length - width : Infinity;
   if (max < -EPS) return null;
   const clampTo = (x: number) => Math.min(max, Math.max(0, x));
@@ -590,4 +681,18 @@ export function nearestFreeOffset(design: DesignData, run: string, width: number
   const candidates = [clampTo(desired), ...taken.flatMap(([a, b]) => [clampTo(b), clampTo(a - width)])].filter(free);
   if (!candidates.length) return null;
   return candidates.reduce((best, x) => (Math.abs(x - desired) < Math.abs(best - desired) ? x : best), candidates[0]);
+}
+
+export function insideQuad(p: Vec, q: Vec[]): boolean {
+  let sign = 0;
+  for (let i = 0; i < q.length; i++) {
+    const a = q[i];
+    const b = q[(i + 1) % q.length];
+    const c = (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+    if (Math.abs(c) < 1e-9) continue;
+    const s = Math.sign(c);
+    if (sign === 0) sign = s;
+    else if (s !== sign) return false;
+  }
+  return true;
 }

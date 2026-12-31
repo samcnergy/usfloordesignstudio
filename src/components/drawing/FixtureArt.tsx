@@ -4,7 +4,7 @@
 
 import type { ReactNode } from "react";
 import type { DesignData, PlacedItem } from "@/lib/types";
-import type { RunFrame } from "@/lib/geometry";
+import { sinkHost, type RunFrame } from "@/lib/geometry";
 import {
   BUILT_WALL, CURB_H, CURB_W, SEAT_DEPTH, SEAT_HEIGHT, hasShower, isFreestandingTub, seatRect, showerFront, showerInside, showerOf, showerSides, sinkCenter, sinkCenters, tubFaucetAt, tiledWalls, type ShowerWall,
 } from "@/lib/bath";
@@ -216,7 +216,13 @@ export function FixturePlan({ design, item, frame }: { design: DesignData; item:
   const x = item.offset;
   const c = x + item.width / 2;
   let art: ReactNode = null;
-  if (item.style === "toilet") art = <ToiletTop x={c} d={item.depth} />;
+  if (item.style === "sink") art = (
+    <>
+      <rect x={x + 0.5} y={0.5} width={item.width - 1} height={item.depth - 1} rx={2.5} fill="#FFFFFF" stroke={INK} strokeWidth={0.35} />
+      <BasinTop x={c} depth={item.depth} />
+    </>
+  );
+  else if (item.style === "toilet") art = <ToiletTop x={c} d={item.depth} />;
   else if (item.style === "pedestal_sink" || (item.category === "vanity" && sinkCenter(item) !== null)) art = <BasinTop x={sinkCenter(item) ?? c} depth={item.depth} />;
   else if (item.style === "ready_vanity") art = <VanityTop item={item} />;
   else if (item.style === "bathtub") {
@@ -332,6 +338,17 @@ export function FixtureFront({ item, design, Y }: { item: PlacedItem; design?: D
         <path d={`M ${c - 4} ${Y(0)} L ${c - 3} ${Y(h - 8)} H ${c + 3} L ${c + 4} ${Y(0)} Z`} />
         <path d={`M 0 ${Y(h)} H ${w} L ${w - 4} ${Y(h - 7)} Q ${c} ${Y(h - 10)} 4 ${Y(h - 7)} Z`} />
         <path d={`M ${c} ${Y(h)} V ${Y(h + 6)}`} strokeWidth={1} />
+      </g>
+    );
+  } else if (item.style === "sink") {
+    // set in a cabinet only its faucet shows; hung on the wall, the bowl does
+    const top = item.mountHeight + h;
+    const faucet = <path d={`M ${c} ${Y(top + 1.5)} v -6 m -2.5 0 h 5`} fill="none" stroke="#6A6E72" strokeWidth={0.9} strokeLinecap="round" />;
+    art = design && sinkHost(design, item) ? faucet : (
+      <g fill="#FFFFFF" {...line}>
+        <path d={`M 0 ${Y(top)} H ${w} L ${w - 3} ${Y(item.mountHeight)} H 3 Z`} />
+        <path d={`M ${c - 1.2} ${Y(item.mountHeight)} V ${Y(item.mountHeight - 8)} H ${c + 1.2} V ${Y(item.mountHeight)}`} />
+        {faucet}
       </g>
     );
   } else if (item.style === "mirror") {

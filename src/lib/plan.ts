@@ -26,7 +26,7 @@ export const BASE_TOP = 34.5;
 export const COUNTER_STYLES = new Set(["base", "drawer_base", "sink_base", "blind_corner_base", "lazy_susan", "open_shelf", "vanity_combo", "dishwasher", "filler"]);
 
 /** Fixtures and equipment located by a centerline (sinks, cooking, ventilation, refrigeration). */
-export const CENTERLINE_STYLES = new Set(["sink_base", "vanity_combo", "range", "hood", "refrigerator", "dishwasher", "wall_microwave", "tall_oven", "toilet", "pedestal_sink", "ready_vanity", "bathtub", "shower"]);
+export const CENTERLINE_STYLES = new Set(["sink_base", "vanity_combo", "range", "hood", "refrigerator", "dishwasher", "wall_microwave", "tall_oven", "toilet", "pedestal_sink", "sink", "ready_vanity", "bathtub", "shower"]);
 
 /** Door and window casing on each side of an opening; openings are dimensioned to the outside of the casing. */
 export const CASING = 2.5;
@@ -166,7 +166,7 @@ export function openingStops(openings: Opening[], wall: string, length: number):
 /** Order on the plan: clockwise from the top-left corner (the walls in order, each from its left end), then the islands. */
 export function planOrder(design: DesignData): (it: { run: string; offset: number }) => number {
   const walls = roomShape(design.room).walls.map((w) => w.id);
-  const runs = [...walls, ...design.islands.map((i) => i.id)];
+  const runs = [...walls, ...(design.partitions ?? []).flatMap((p) => [`${p.id}:a`, `${p.id}:b`]), ...design.islands.map((i) => i.id)];
   return (it) => {
     const r = runs.indexOf(it.run);
     return (r < 0 ? runs.length : r) * 100000 + it.offset;

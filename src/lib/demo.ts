@@ -3,7 +3,7 @@
 // Room tab; walls and openings are marked existing or new; the blocking for the
 // wall cabinets is worked out from the cabinets.
 
-import { roomShape } from "./geometry";
+import { roomShape, solidWalls } from "./geometry";
 import type { DesignData } from "./types";
 
 export const DEMO_ITEMS = [
@@ -19,6 +19,7 @@ export const DEMO_ITEMS = [
 /** Whether the set needs the demolition and construction plan: anything removed, built or newly opened. */
 export function needsDemoPlan(d: DesignData): boolean {
   return (d.demo?.remove.length ?? 0) > 0 || !!d.demo?.notes?.trim()
+    || (d.partitions ?? []).some((p) => p.status === "new")
     || d.room.walls.some((w) => w.status === "new" || w.status === "removed")
     || d.openings.some((o) => o.status === "new" || o.status === "close");
 }
@@ -26,8 +27,7 @@ export function needsDemoPlan(d: DesignData): boolean {
 /** Blocking for wall-hung cabinets and hoods: the spans along each wall, merged. */
 export function blockingSpans(d: DesignData): { wall: string; s0: number; s1: number }[] {
   const out: { wall: string; s0: number; s1: number }[] = [];
-  for (const w of roomShape(d.room).walls) {
-    if (w.open) continue;
+  for (const w of solidWalls(d)) {
     const s = d.items.filter((i) => i.run === w.id && i.mountHeight > 0).map((i) => [i.offset, i.offset + i.width] as [number, number]).sort((a, b) => a[0] - b[0]);
     const merged: [number, number][] = [];
     for (const x of s) {

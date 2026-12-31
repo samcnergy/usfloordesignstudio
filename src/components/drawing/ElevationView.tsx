@@ -4,10 +4,9 @@
 // and windows, with width and height dimension strings.
 
 import { BASE_TOP, COUNTER_STYLES } from "@/lib/plan";
-import type { PointerEvent as ReactPointerEvent } from "react";
+import type { CSSProperties, PointerEvent as ReactPointerEvent } from "react";
 import type { Catalog, DesignData, Opening, PlacedItem } from "@/lib/types";
-import { liveOpenings } from "@/lib/types";
-import { isWall, itemLabel, runFrame } from "@/lib/geometry";
+import { itemLabel, openingsOn, runFrame } from "@/lib/geometry";
 import { atTop, cabinetTop } from "@/lib/place";
 import { fmtIn } from "@/lib/units";
 import { CabinetFront } from "./CabinetFront";
@@ -16,7 +15,7 @@ import { DimH, DimV } from "./dims";
 import { PaintDefs, PROBLEM, SELECT, counterPaint, finishPaint, monoPaint } from "./paint";
 
 // "turn" is the grip behind a free standing run in the top view; its id is the run's.
-export type DrawTarget = { kind: "item" | "opening" | "island" | "wall" | "turn"; id: string };
+export type DrawTarget = { kind: "item" | "opening" | "island" | "wall" | "turn" | "mep" | "partition" | "end0" | "end1" | "note" | "tip"; id: string };
 
 export interface ViewProps {
   design: DesignData;
@@ -198,7 +197,7 @@ export function ElevationView({ design, catalog, run, selectedId, selectedIds, p
   const mono = !!print;
   const Y = (z: number) => H - z;
 
-  const openings = isWall(design.room, run) ? liveOpenings(design).filter((o) => o.wall === run) : [];
+  const openings = openingsOn(design, run);
   const counter = mono ? monoPaint(counterPaint(catalog, design)) : counterPaint(catalog, design);
   const counterThick = catalog.countertops.find((c) => c.id === design.countertopId)?.thickness ?? 1.5;
   const runs = counterRuns(items);
@@ -240,7 +239,7 @@ export function ElevationView({ design, catalog, run, selectedId, selectedIds, p
     const problem = problemIds?.has(it.id);
     return (
       <g key={it.id} onPointerDown={down({ kind: "item", id: it.id })} style={{ cursor: onTargetDown ? "grab" : undefined }}>
-        <CabinetFront item={it} paint={paint} Y={Y} design={design} />
+        {it.tint && !mono ? <g className="tinted" style={{ "--tint": it.tint } as CSSProperties}><CabinetFront item={it} paint={paint} Y={Y} design={design} /></g> : <CabinetFront item={it} paint={paint} Y={Y} design={design} />}
         {(selected || problem) && (
           <rect
             x={it.offset - 0.4}

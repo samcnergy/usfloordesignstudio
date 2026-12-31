@@ -1,7 +1,7 @@
 "use client";
 
-// The kitchen designer. Left: room, cabinets, doors and windows, photos.
-// Center: top view or a front view. Right: the selected piece.
+// The designer, one screen: everything that can go in a room is in the menu on
+// the left, dragged onto the drawing in the middle, and changed on the right.
 
 import Link from "next/link";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
@@ -15,38 +15,48 @@ import { fillLine, fillWall } from "@/lib/fill";
 import { KitchenWizard } from "./KitchenWizard";
 import { BathWizard } from "./BathWizard";
 import { FixtureInspector } from "./FixtureInspector";
-import { VANITY_LINE, VANITY_SIZES, vanitySize } from "@/lib/ready-vanities";
-import { FIXTURE_LINE, FIXTURE_PICKS, PICK_NAME, withFixtureParts, withFixtures } from "@/lib/fixtures";
+import { FIXTURE_LINE, withFixtureParts, withFixtures } from "@/lib/fixtures";
+import { VANITY_LINE } from "@/lib/ready-vanities";
 import { isBath, roomTypeOf, showerSides } from "@/lib/bath";
 import { ROOM_NAME } from "@/lib/sheets";
-import { MepPanel, mepShown, type MepShow } from "./MepPanel";
+import { MepInspector, MepOptions } from "./MepPanel";
+import { DRAG_TYPE, ItemMenu, dimsText, type AddSpec } from "./ItemMenu";
+import { Pencil } from "./Pencil";
+import { NoteInspector, PartitionInspector, SurfaceInspector, newFinish } from "./SurfaceInspector";
+import { MATERIALS_FOR, finishesOf, type FinishUse, type Material } from "@/lib/finishes";
+import { PARTITION_THICKNESS, dragFree, hangAt, keyNotes, moveAll, movePartition, openingAt, openingCenter, placeAt, removePartition, setNote, setPartition, turnPiece, wallEnd } from "@/lib/free";
 import { DEMO_ITEMS } from "@/lib/demo";
 import { newSoffit } from "@/lib/soffit";
 import { doorReach } from "@/lib/plan";
 import { FinishPanel } from "./FinishPanel";
-import { mepOf, mepPoint, moveMep, type MepItem } from "@/lib/mep";
+import { mepOf, mepPoint, moveMep, newMepItem } from "@/lib/mep";
 import {
-  allFrames,
   angleGap,
   findProblems,
   firstFreeOffset,
-  nearestFreeOffset,
+  insideQuad,
+  insideRoom,
   isWall,
   itemLabel,
+  itemPlacement,
   itemQuad,
+  nearestFreeOffset,
+  nearestWall,
+  partitionFaces,
   pointOn,
   roomCenter,
   roomShape,
   runFrame,
-  runLabel,
+  solidWalls,
+  verticalSpan,
   wallLabel,
   wallLength,
   wrapAngle,
   type Vec,
 } from "@/lib/geometry";
-import { cabinetTop, copySelection, dragInPlan, dropEmptyRuns, floorSpotFor, itemRun, levelWallCabinets, moveGroup, moveRun, pasteClipboard, putOnFloor, setCrown, slideAlongRun, standsAlone, turnPivot, turnRun, type Clipboard } from "@/lib/place";
+import { cabinetTop, copySelection, dropEmptyRuns, itemRun, levelWallCabinets, moveRun, pasteClipboard, setCrown, slideAlongRun, standsAlone, turnPivot, turnRun, type Clipboard } from "@/lib/place";
 import { emptyDesign } from "@/lib/types";
-import type { RoomType, Catalog, Category, DesignData, DesignRecord, ExtraItem, Island, Opening, OpeningType, PlacedItem, Product, ProductLine, Room, Soffit } from "@/lib/types";
+import type { RoomType, Catalog, DesignData, DesignRecord, ExtraItem, Island, Opening, Partition, PlacedItem, PlanNote, Product, ProductLine, Room, Soffit } from "@/lib/types";
 import { useHistory } from "@/lib/useHistory";
 import { fmtIn, snap } from "@/lib/units";
 import { DrawRoom } from "./DrawRoom";
@@ -56,41 +66,14 @@ import { RoomPanel } from "./RoomPanel";
 
 type Meta = Pick<DesignRecord, "name" | "customer_name" | "customer_phone" | "customer_address" | "designer_name" | "notes">;
 type SaveState = "saved" | "unsaved" | "saving" | "error" | "local";
-type Tab = "room" | "cabinets" | "finishes" | "mep" | "print";
-
-/** The five steps, in the order a room gets designed. Any of them can be opened at any time. */
-const STEPS: [Tab, string][] = [["room", "Room"], ["cabinets", "Cabinets & fixtures"], ["finishes", "Colors & tile"], ["mep", "Electrical & plumbing"], ["print", "Print"]];
-
-const CATEGORY_LABEL: Record<Category, string> = {
-  base: "Base cabinets",
-  wall: "Wall cabinets",
-  tall: "Tall cabinets",
-  vanity: "Vanities",
-  filler: "Fillers",
-  panel: "Panels",
-  appliance: "Appliances",
-  accessory: "Order items (not drawn)",
-  fixture: "Toilets, tubs, showers and mirrors",
-};
-const CATEGORY_ORDER: Category[] = ["base", "wall", "tall", "vanity", "filler", "panel", "appliance", "fixture", "accessory"];
 const ZOOM_MIN = 0.25;
 const ZOOM_MAX = 8;
 const collection = (p: Product) => p.name.split(/ \d/)[0];
-const BATH_ORDER: Category[] = ["fixture", "vanity", "filler", "panel", "tall", "wall", "base", "accessory", "appliance"];
-// the finished vanities get their own heading, first among the cabinets of a bathroom
-const KITCHEN_GROUPS: (Category | "ready")[] = [...CATEGORY_ORDER, "ready"];
-const BATH_GROUPS: (Category | "ready")[] = ["fixture", "ready", ...BATH_ORDER.slice(1)];
-
 /** "Top King American Style", or just the line name for the generic appliance line. */
 export function lineTitle(catalog: Catalog, line: ProductLine | undefined): string {
   if (!line) return "";
   const maker = catalog.manufacturers.find((m) => m.id === line.manufacturer_id);
   return maker && maker.name !== "Generic" ? `${maker.name} ${line.name}` : line.name;
-}
-
-function dims(p: Pick<Product, "width" | "height" | "depth">): string {
-  if (p.width === null) return "";
-  return [p.width, p.height, p.depth].map((v) => (v === null ? "?" : fmtIn(v, false))).join(" x ");
 }
 
 /** Crown, light rail and other molding that sits on top of the wall cabinets. */
@@ -110,6 +93,28 @@ function crownHeight(p: Pick<Product, "sku" | "width" | "height">): number {
 }
 
 const uid = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : Math.random().toString(36).slice(2));
+
+/** Everything a box dragged over the top view touches. */
+const boxIds = (d: DesignData, r: { x0: number; y0: number; x1: number; y1: number }, symbols: boolean) => {
+  const x0 = Math.min(r.x0, r.x1), x1 = Math.max(r.x0, r.x1), y0 = Math.min(r.y0, r.y1), y1 = Math.max(r.y0, r.y1);
+  const inBox = (p: Vec) => p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1;
+  const corners: Vec[] = [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }];
+  const ids: string[] = [];
+  for (const it of d.items) {
+    const f = runFrame(d, it.run);
+    if (!f) continue;
+    const q = itemQuad(it, f);
+    if (q.some(inBox) || corners.some((c) => insideQuad(c, q))) ids.push(it.id);
+  }
+  for (const op of d.openings) {
+    const c = openingCenter(d, op);
+    if (c && inBox(c)) ids.push(op.id);
+  }
+  for (const w of d.partitions ?? []) if (inBox({ x: w.x0, y: w.y0 }) && inBox({ x: w.x1, y: w.y1 })) ids.push(w.id);
+  for (const n of d.planNotes ?? []) if (n.x !== undefined && n.y !== undefined && inBox({ x: n.x, y: n.y })) ids.push(n.id);
+  if (symbols) for (const m of d.mep?.items ?? []) if (inBox(mepPoint(d, m).p)) ids.push(m.id);
+  return ids;
+};
 
 export interface EditorProps {
   initial: DesignRecord;
@@ -131,15 +136,17 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
     designer_name: initial.designer_name,
     notes: initial.notes,
   });
-  const [tab, setTab] = useState<Tab>(initial.data.items.length ? "cabinets" : "room");
   const [view, setView] = useState<string>("plan");
   // The selection: one piece the inspector shows, and any others picked with it
   // (Shift or Ctrl/Cmd click, or a box dragged in the top view).
   const [selectedId, setPrimary] = useState<string | null>(null);
   const [others, setOthers] = useState<string[]>([]);
+  // the floor or wall finish shown on the right when no piece is selected
+  const [surface, setSurface] = useState<FinishUse | null>(null);
   const setSelectedId = useCallback((id: string | null) => {
     setPrimary(id);
     setOthers([]);
+    setSurface(null);
   }, []);
   const selectAll = useCallback((ids: string[]) => {
     setPrimary(ids[0] ?? null);
@@ -157,6 +164,9 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
   // The drawing set prints on 11x17 (the K&B standard sheet); Letter is for quick handouts.
   const [paper, setPaper] = useState<Paper>("tabloid");
   const [drawing, setDrawing] = useState(false);
+  // the pencil: a wall inside the room, or a measured line
+  const [tool, setTool] = useState<"wall" | "dim" | null>(null);
+  const [showMep, setShowMep] = useState(true);
 
   const activeCatalog = useMemo<Catalog>(
     () => withFixtures({
@@ -177,7 +187,6 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
   const designLineId = design.lineId && cabinetLines.some((l) => l.id === design.lineId) ? design.lineId : (cabinetLines[0]?.id ?? null);
   const [pickerLine, setPickerLine] = useState<string | null>(null);
   const pickerLineId = pickerLine && activeCatalog.lines.some((l) => l.id === pickerLine) ? pickerLine : designLineId;
-  const [search, setSearch] = useState("");
 
   const problems = useMemo(() => findProblems(design), [design]);
   const problemIds = useMemo(() => new Set(problems.flatMap((p) => p.ids)), [problems]);
@@ -186,10 +195,15 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
   const selectedOpening = design.openings.find((o) => o.id === selectedId) ?? null;
   const selectedIsland = design.islands.find((i) => i.id === selectedId) ?? null;
 
-  // keep the active run valid if an island is removed
+  const selectedPartition = design.partitions?.find((p) => p.id === selectedId) ?? null;
+  const selectedNote = design.planNotes?.find((n) => n.id === selectedId) ?? null;
+  const selectedMep = design.mep?.items.find((m) => m.id === selectedId) ?? null;
+  const selectedWall = design.room.walls.find((w) => w.id === selectedId) ?? null;
+
+  const viewValid = view === "plan" || view === "3d" || runFrame(design, view) ? view : "plan";
+  /** The wall a clicked item goes to first: the one on screen, the one selected, or the one last worked on. */
   const firstWall = design.room.walls[0].id;
-  const activeRunValid = isWall(design.room, activeRun) || design.islands.some((i) => i.id === activeRun) ? activeRun : firstWall;
-  const viewValid = view === "plan" || view === "3d" || isWall(design.room, view) || design.islands.some((i) => i.id === view) ? view : "plan";
+  const activeRunValid = runFrame(design, activeRun) ? activeRun : firstWall;
 
   // ---------- saving ----------
   const [saved, setSaved] = useState<{ design: DesignData; meta: Meta }>({ design: initial.data, meta });
@@ -274,21 +288,12 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
   const kind = ROOM_NAME[roomTypeOf(design)].toLowerCase();
   // A design with nothing in it asks what is being designed before anything else.
   const [asked, setAsked] = useState(false);
-  const starting = !asked && !design.roomType && !design.items.length && !design.openings.length && !design.islands.length;
+  const starting = !asked && !design.roomType && !design.items.length && !design.openings.length && !design.islands.length && !design.partitions?.length;
   const startAs = (type: RoomType, withWizard: boolean) => {
     apply((d) => ({ ...d, roomType: type, room: emptyDesign(type).room }));
     setAsked(true);
     setWizard(withWizard);
-    setTab("room");
   };
-  const openStep = (t: Tab) => {
-    setTab(t);
-    if (t === "mep") {
-      setView("plan");
-      setSelectedId(null);
-    }
-  };
-
   const flash = useCallback((msg: string) => {
     setNotice(msg);
     window.setTimeout(() => setNotice((n) => (n === msg ? null : n)), 3500);
@@ -311,14 +316,21 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
   const removeIds = useCallback(
     (ids: Set<string>) => {
       if (!ids.size) return;
-      apply((d) =>
-        dropEmptyRuns({
+      apply((was) => {
+        let d = was;
+        for (const p of was.partitions ?? []) if (ids.has(p.id)) d = removePartition(d, p.id, uid);
+        const gone = new Set(d.islands.filter((i) => ids.has(i.id)).map((i) => i.id));
+        return dropEmptyRuns({
           ...d,
-          items: d.items.filter((i) => !ids.has(i.id) && !ids.has(i.run)),
+          items: d.items.filter((i) => !ids.has(i.id) && !gone.has(i.run)),
           openings: d.openings.filter((o) => !ids.has(o.id)),
-          islands: d.islands.filter((i) => !ids.has(i.id)),
-        }),
-      );
+          islands: d.islands.filter((i) => !gone.has(i.id)),
+          ...(d.planNotes ? { planNotes: d.planNotes.filter((n) => !ids.has(n.id)) } : {}),
+          ...(d.mep?.items.some((m) => ids.has(m.id))
+            ? { mep: { ...d.mep, items: d.mep.items.filter((m) => !ids.has(m.id)).map((m) => (m.controls ? { ...m, controls: m.controls.filter((c) => !ids.has(c)) } : m)) } }
+            : {}),
+        });
+      });
       setSelectedId(null);
     },
     [apply, setSelectedId],
@@ -329,29 +341,10 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
     if (selectedId) removeIds(new Set([selectedId]));
   }, [removeIds, selectedId]);
 
-  /** Lifts a piece off its wall onto a floor run of its own, out in front of where it stood. */
-  const liftOntoFloor = useCallback(
-    (item: PlacedItem) => {
-      if (item.mountHeight > 0) {
-        flash("Wall cabinets and hoods hang on a wall, so they stay on one.");
-        return;
-      }
-      const runId = uid();
-      apply((d) => {
-        const it = d.items.find((i) => i.id === item.id);
-        return it ? putOnFloor(d, it.id, floorSpotFor(d, it), runId) : d;
-      });
-      setActiveRun(runId);
-    },
-    [apply, flash],
-  );
-
   /** Fill the chosen wall with standard cabinets and fillers (owner, 2026-11-21: easy for anyone). */
-  const fillActiveWall = () => {
-    const run = activeRunValid;
+  const fillThisWall = (run: string) => {
     if (!isWall(design.room, run)) {
-      flash("Pick a wall to fill. Islands are filled by adding cabinets to them.");
-      return;
+            return;
     }
     const r = fillWall(design, activeCatalog, run, uid);
     setFillNotes(r.notes);
@@ -361,49 +354,22 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
     selectAll(r.items.map((i) => i.id));
   };
 
-  /** Add a product to the chosen run, or, when it was dragged in, where it was dropped. */
-  const addProduct = (p: Product, at?: { run: string; center: number }) => {
+  /** Where a click puts something: the wall on screen or last worked on, then the others. */
+  const wallsInTurn = () => {
+    const solid = solidWalls(design);
+    const first = [viewValid, activeRunValid].map((id) => solid.find((w) => w.id === id)).filter((w) => !!w);
+    return [...new Set([...first, ...solid])];
+  };
+
+  /** Add a product: where it was dropped, or in the first place it fits. */
+  const addProduct = (p: Product, at?: Vec) => {
     if (!p.placeable || p.width === null || p.height === null || p.depth === null) {
       addExtra(p);
       return;
     }
-    const run = at?.run ?? activeRunValid;
-    if (at) setActiveRun(at.run);
-    const mount = p.mount_height ?? 0;
-    if (!isWall(design.room, run) && (p.category === "wall" || p.style === "hood" || mount > 0)) {
-      flash("Wall-hung pieces go on a wall. Pick a wall first.");
-      return;
-    }
-    if (roomShape(design.room).walls.some((w) => w.id === run && w.open) && (p.category === "wall" || p.style === "hood" || mount > 0)) {
-      flash(`${wallLabel(design.room, run)} is open, so there is nothing to hang this on. Pick another wall.`);
-      return;
-    }
-    const width = p.width;
-    const height = p.height;
-    const dropAt = at ? nearestFreeOffset(design, run, width, [mount, mount + height], at.center - width / 2) : null;
-    if (at && dropAt === null && p.style !== "hood") {
-      flash(`There is no room for ${p.sku} on ${runLabel(design, run)}. Make room first, or drop it on another wall.`);
-      return;
-    }
-    let offset = dropAt ?? firstFreeOffset(design, run, width, [mount, mount + height]);
-    if (p.style === "hood") {
-      // center a new hood over the first range on this run that has no hood yet
-      const hoods = design.items.filter((i) => i.run === run && i.style === "hood");
-      const range = design.items
-        .filter((i) => i.run === run && i.style === "range")
-        .sort((a, b) => a.offset - b.offset)
-        .find((r) => !hoods.some((h) => h.offset < r.offset + r.width && r.offset < h.offset + h.width));
-      if (range) offset = range.offset + (range.width - width) / 2;
-    }
-    // Wall cabinets, bridges included, run to the top: flush with the ceiling, or just
-    // under the crown molding when the design has some. Anything else hangs where the
-    // catalog says, but never through the ceiling.
-    let mountHeight = mount;
-    if (mountHeight > 0) {
-      mountHeight = p.category === "wall" ? Math.max(0, cabinetTop(design) - height) : Math.min(mountHeight, Math.max(0, design.room.ceiling - height));
-    }
+    const { width, height } = p;
     const line = activeCatalog.lines.find((l) => l.id === p.line_id);
-    let item: PlacedItem = {
+    let item: PlacedItem = withFixtureParts({
       id: uid(),
       productId: p.id,
       code: p.sku,
@@ -411,34 +377,150 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
       lineName: lineTitle(activeCatalog, line),
       category: p.category,
       style: p.style,
-      run,
-      offset,
+      run: "",
+      offset: 0,
       width,
       height,
       depth: p.depth,
-      mountHeight,
+      mountHeight: hangAt(design, p.category, p.mount_height ?? 0, height),
       doors: p.doors,
       drawers: p.drawers,
       splitHeight: p.split_height,
       doorOpen: p.door_open,
       finishId: null,
       hinge: "left",
-    };
-    item = withFixtureParts(item);
-    if (item.shower) {
-      // the valve and head go on an end that is a wall of the room
-      const sides = showerSides(design, item);
-      const side = sides.left === "room" ? "left" : sides.right === "room" ? "right" : "back";
-      item = { ...item, shower: { ...item.shower, plumbing: side, niche: side === "back" ? null : item.shower.niche } };
+    });
+    if (item.mountHeight > 0 && !solidWalls(design).length) {
+      flash("This hangs on a wall, and every wall here is open.");
+      return;
     }
-    apply((d) => ({
-      ...d,
-      items: [...d.items, item],
-      // the first cabinet sets the design's line if none was chosen yet
-      lineId: d.lineId ?? (p.category !== "appliance" && p.category !== "fixture" ? p.line_id : d.lineId),
-    }));
+    const plus = (it: PlacedItem) => ({ ...design, items: [...design.items, it] });
+    const onRun = (run: string, offset: number) => plus({ ...item, run, offset });
+    const span = verticalSpan(item);
+    const cabinets = design.items.filter((i) => ["base", "vanity"].includes(i.category) && i.mountHeight < 12);
+    const newRun = uid();
+    let next: DesignData | null = null;
+    if (at && viewValid !== "plan") {
+      // a front view: its x axis is the offset along that wall or island
+      const host = item.style === "sink" ? cabinets.find((i) => i.run === viewValid && at.x > i.offset && at.x < i.offset + i.width) : undefined;
+      const f = runFrame(design, viewValid)!;
+      if (host) next = placeAt(plus(item), item.id, pointOn(f, host.offset + host.width / 2, host.depth / 2), newRun, { drop: true });
+      else next = onRun(viewValid, nearestFreeOffset(design, viewValid, width, span, at.x - width / 2) ?? Math.max(0, at.x - width / 2));
+    } else if (at) next = placeAt(plus(item), item.id, at, newRun, { drop: true });
+    else if (item.style === "sink") {
+      // into a cabinet that has no sink yet
+      const free = cabinets.filter((c) => c.style === "base" && !design.items.some((i) => i.style === "sink" && i.run === c.run && i.offset < c.offset + c.width && c.offset < i.offset + i.width));
+      const host = free.find((c) => c.id === selectedId) ?? free.find((c) => c.category === "vanity");
+      const f = host && runFrame(design, host.run);
+      if (host && f) next = placeAt(plus(item), item.id, pointOn(f, host.offset + host.width / 2, host.depth / 2), newRun, { drop: true });
+    } else if (item.style === "hood") {
+      // over the first range that has no hood yet
+      const range = design.items.find((i) => i.style === "range" && !design.items.some((h) => h.style === "hood" && h.run === i.run && h.offset < i.offset + i.width && i.offset < h.offset + h.width));
+      if (range) next = onRun(range.run, range.offset + (range.width - width) / 2);
+    } else if (p.id.startsWith("fx-tub-free")) next = placeAt(plus(item), item.id, roomCenter(design.room), newRun, { drop: true, loose: true });
+    if (!next) {
+      for (const w of wallsInTurn()) {
+        const offset = firstFreeOffset(design, w.id, width, span);
+        if (offset + width <= w.length + 0.01) { next = onRun(w.id, offset); break; }
+      }
+    }
+    if (!next && item.mountHeight > 0) {
+      const w = wallsInTurn()[0];
+      next = onRun(w.id, Math.max(0, w.length - width));
+      flash("No wall has room for this. It is on top of something; move it or make it smaller.");
+    }
+    next ??= placeAt(plus(item), item.id, roomCenter(design.room), newRun, { drop: true, loose: true });
+    item = next.items.find((i) => i.id === item.id)!;
+    if (item.shower) {
+      // the valve and head go on an end that is a wall
+      const sides = showerSides(next, item);
+      const side = sides.left === "room" ? "left" : sides.right === "room" ? "right" : "back";
+      const shower = { ...item.shower, plumbing: side, niche: side === "back" ? null : item.shower.niche } as typeof item.shower;
+      next = { ...next, items: next.items.map((i) => (i.id === item.id ? { ...i, shower } : i)) };
+    }
+    const drawn = p.category !== "appliance" && p.category !== "fixture" && p.line_id !== FIXTURE_LINE && p.line_id !== VANITY_LINE;
+    // the first cabinet sets the design's line if none was chosen yet
+    const done = { ...next, lineId: next.lineId ?? (drawn ? p.line_id : null) };
+    apply(() => done);
     setSelectedId(item.id);
-    if (isWall(design.room, run) && offset + width > wallLength(design.room, run)) flash(`No room left on ${wallLabel(design.room, run)}. The piece is placed past the end; move or resize it.`);
+    setActiveRun(item.run);
+    if (viewValid !== "plan" && viewValid !== "3d" && item.run !== viewValid) setView("plan");
+  };
+
+  /** Everything in the left menu comes through here: dropped at a point, or clicked. */
+  const add = (what: AddSpec, at?: Vec) => {
+    setTool(null);
+    const front = viewValid !== "plan" && viewValid !== "3d" ? runFrame(design, viewValid) : null;
+    const planOnly = () => { if (viewValid !== "plan") setView("plan"); return front ? undefined : at; };
+    if (what.t === "product") {
+      const p = activeCatalog.products.find((x) => x.id === what.id);
+      if (p) addProduct(p, at);
+    } else if (what.t === "opening") {
+      const { type } = what;
+      const walls = wallsInTurn();
+      if (!walls.length) { flash("Doors and windows go in a wall, and every wall here is open."); return; }
+      const width = type === "door" ? 32 : 36;
+      const height = type === "window" ? 42 : 80;
+      const sill = type === "window" ? 42 : 0;
+      let op: Opening = { id: uid(), wall: walls[0].id, type, width, offset: 0, height, sill, hinge: "left" };
+      if (at && !front) op = openingAt(design, op, at);
+      else {
+        const spot = (id: string, len: number, x: number) => nearestFreeOffset(design, id, width, [sill, sill + height], x) ?? Math.max(0, Math.min(len - width, x));
+        const wall = front && front.kind === "wall" ? front : (walls.find((w) => nearestFreeOffset(design, w.id, width, [sill, sill + height], w.length / 2 - width / 2) !== null) ?? walls[0]);
+        op = { ...op, wall: wall.id, offset: spot(wall.id, wall.length, at && front ? at.x - width / 2 : wall.length / 2 - width / 2) };
+      }
+      apply((d) => ({ ...d, openings: [...d.openings, op] }));
+      setSelectedId(op.id);
+      setActiveRun(op.wall);
+    } else if (what.t === "mep") {
+      const { kind: k, tag } = what.preset;
+      const made = { ...newMepItem(design, k, front ? viewValid : activeRunValid, uid), ...(tag ? { tag } : {}) };
+      const to = at && front ? pointOn(front, at.x, 1) : at;
+      const it = to ? moveMep(design, made, to) : made;
+      apply((d) => ({ ...d, mep: { ...mepOf(d), items: [...mepOf(d).items, it] } }));
+      setShowMep(true);
+      planOnly();
+      setSelectedId(it.id);
+    } else if (what.t === "finish") paintSurface(what.material, planOnly());
+    else if (what.t === "island") {
+      const c = planOnly() ?? roomCenter(design.room);
+      const isl: Island = { id: uid(), name: `Island ${design.islands.filter((i) => !i.auto).length + 1}`, x: Math.round(c.x - 36), y: Math.round(c.y - 12), rotation: 0 };
+      apply((d) => ({ ...d, islands: [...d.islands, isl] }));
+      setActiveRun(isl.id);
+      setSelectedId(isl.id);
+    } else if (what.t === "wall") {
+      const c = planOnly();
+      if (c) addWall({ x: c.x - 24, y: c.y }, { x: c.x + 24, y: c.y });
+      else { setSelectedId(null); setTool("wall"); }
+    } else {
+      const c = planOnly();
+      if (what.kind === "dim" && !c) { setSelectedId(null); setTool("dim"); return; }
+      const p = c ?? roomCenter(design.room);
+      const id = uid();
+      const note: PlanNote = what.kind === "key" ? { id, kind: "key", text: "", x: p.x + 16, y: p.y - 16, tx: p.x, ty: p.y }
+        : what.kind === "text" ? { id, kind: "text", text: "", x: p.x, y: p.y }
+        : { id, kind: "dim", text: "", x: p.x - 18, y: p.y, tx: p.x + 18, ty: p.y };
+      apply((d) => ({ ...d, planNotes: [...(d.planNotes ?? []), note] }));
+      setSelectedId(id);
+    }
+  };
+
+  const addWall = (a: Vec, b: Vec) => {
+    const p: Partition = { id: uid(), x0: a.x, y0: a.y, x1: b.x, y1: b.y, thickness: PARTITION_THICKNESS };
+    apply((d) => ({ ...d, partitions: [...(d.partitions ?? []), p] }));
+    setSelectedId(p.id);
+    setActiveRun(`${p.id}:a`);
+  };
+
+  /** Tile, flooring or paint: on what it was dropped on, else where that material usually goes. */
+  const paintSurface = (m: Material, at?: Vec) => {
+    const shower = at && design.items.some((i) => { const f = i.style === "shower" ? runFrame(design, i.run) : null; return !!f && insideQuad(at, itemQuad(i, f)); });
+    const byWall = at && (!insideRoom(design.room, at) || !!nearestWall(design, at, 6));
+    const order: FinishUse[] = shower ? ["shower_walls", "walls", "floor"] : byWall ? ["walls", "floor"] : ["floor", "walls"];
+    const use = order.find((u) => MATERIALS_FOR[u].includes(m)) ?? "floor";
+    apply((d) => { const f = finishesOf(d); return { ...d, finishes: { ...f, uses: { ...f.uses, [use]: newFinish(m, f.uses[use]) } } }; });
+    setSelectedId(null);
+    setSurface(use);
   };
 
   /** Change the design's cabinet line and move every placed cabinet to the same SKU in that line where it exists. */
@@ -525,43 +607,6 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
     });
   };
 
-  const addOpening = (type: OpeningType) => {
-    const solid = roomShape(design.room).walls.filter((w) => !w.open);
-    const wall = solid.some((w) => w.id === activeRunValid) ? activeRunValid : solid[0]?.id;
-    if (!wall) {
-      flash("Every wall is open. Turn one back into a wall under Room first.");
-      return;
-    }
-    const width = type === "door" ? 32 : 36;
-    const op: Opening = {
-      id: uid(),
-      wall,
-      type,
-      width,
-      offset: Math.max(0, Math.min(wallLength(design.room, wall) - width, wallLength(design.room, wall) / 2 - width / 2)),
-      height: type === "window" ? 42 : 80,
-      sill: type === "window" ? 42 : 0,
-      hinge: "left",
-    };
-    apply((d) => ({ ...d, openings: [...d.openings, op] }));
-    setSelectedId(op.id);
-  };
-
-  const addIsland = () => {
-    const n = design.islands.length + 1;
-    const isl: Island = {
-      id: uid(),
-      name: `Island ${n}`,
-      x: Math.round(roomCenter(design.room).x - 36),
-      y: Math.round(roomCenter(design.room).y - 12),
-      rotation: 0,
-    };
-    apply((d) => ({ ...d, islands: [...d.islands, isl] }));
-    setActiveRun(isl.id);
-    setSelectedId(isl.id);
-    setTab("cabinets");
-  };
-
   // ---------- dragging ----------
   const drag = useRef<{
     target: DrawTarget;
@@ -574,7 +619,6 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
     pivot: Vec | null; // turning a run: the point it swings around
     grabAngle: number; // turning a run: where the pointer was, around the pivot
     newRunId: string; // used if the piece comes off its wall onto the floor
-    landedOn: string | null; // the run the piece ended up on, so new pieces follow it there
     moved: boolean;
     cycleTo: string | null;
     group: Set<string> | null; // several pieces dragged together
@@ -589,48 +633,6 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
     const p = new DOMPoint(clientX, clientY).matrixTransform(ctm.inverse());
     return { x: p.x, y: p.y };
   };
-
-  // ---------- the Electrical tab: picking and dragging symbols in the top view ----------
-  const [mepShow, setMepShow] = useState<MepShow>("power");
-  const [mepSel, setMepSel] = useState<string | null>(null);
-  const mepDrag = useRef<{ id: string; svg: SVGSVGElement; start: { x: number; y: number }; from: MepItem; moved: boolean } | null>(null);
-  const startMepDrag = (e: ReactPointerEvent<SVGElement>, id: string) => {
-    const svg = (e.currentTarget as SVGElement).ownerSVGElement;
-    const m = mepOf(design).items.find((x) => x.id === id);
-    setMepSel(id);
-    if (!svg || !m || e.button !== 0) return;
-    mepDrag.current = { id, svg, start: svgPoint(svg, e.clientX, e.clientY), from: m, moved: false };
-  };
-  useEffect(() => {
-    const move = (e: PointerEvent) => {
-      const dr = mepDrag.current;
-      if (!dr) return;
-      const p = svgPoint(dr.svg, e.clientX, e.clientY);
-      if (!dr.moved) {
-        if (Math.hypot(p.x - dr.start.x, p.y - dr.start.y) < 1.5) return;
-        dr.moved = true;
-        begin();
-      }
-      preview((d) => {
-        const mep = mepOf(d);
-        const at = dr.from.wall ? mepPoint(d, dr.from).p : { x: dr.from.x, y: dr.from.y };
-        const moved = moveMep(d, dr.from, { x: at.x + p.x - dr.start.x, y: at.y + p.y - dr.start.y });
-        return { ...d, mep: { ...mep, items: mep.items.map((x) => (x.id === dr.id ? { ...moved, auto: false } : x)) } };
-      });
-    };
-    const up = () => {
-      if (mepDrag.current?.moved) commit();
-      mepDrag.current = null;
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
-    window.addEventListener("pointercancel", up);
-    return () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-      window.removeEventListener("pointercancel", up);
-    };
-  });
 
   const handleTargetDown = (viewKind: "plan" | "elev", e: ReactPointerEvent<SVGElement>, target: DrawTarget) => {
     if (target.kind === "turn") {
@@ -651,7 +653,6 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
         pivot,
         grabAngle: (Math.atan2(start.y - pivot.y, start.x - pivot.x) * 180) / Math.PI,
         newRunId: uid(),
-        landedOn: null,
         moved: false,
         cycleTo: null,
         group: null,
@@ -661,7 +662,7 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
     }
     if (target.kind === "wall") {
       setActiveRun(target.id);
-      setSelectedId(null);
+      setSelectedId(target.id);
       return;
     }
     const svgEl = (e.currentTarget as SVGElement).ownerSVGElement;
@@ -685,7 +686,8 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
       }
     }
     // Shift or Ctrl/Cmd click adds a piece to the selection, or takes it out again
-    const additive = e.shiftKey || e.metaKey || e.ctrlKey;
+    const grip = target.kind === "end0" || target.kind === "end1" || target.kind === "tip";
+    const additive = !grip && (e.shiftKey || e.metaKey || e.ctrlKey);
     let group: Set<string> | null = null;
     let collapseTo: string | null = null;
     if (additive) {
@@ -706,6 +708,7 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
       if (it) setActiveRun(it.run);
     }
     if (target.kind === "island") setActiveRun(target.id);
+    if (target.kind === "partition") setActiveRun(`${target.id}:a`);
     if (target.kind === "opening") {
       const op = design.openings.find((o) => o.id === target.id);
       if (op) setActiveRun(op.wall);
@@ -727,30 +730,11 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
       pivot: null,
       grabAngle: 0,
       newRunId: uid(),
-      landedOn: null,
       moved: false,
       cycleTo: group ? null : cycleTo,
       group: group && group.size > 1 ? group : null,
       collapseTo,
     };
-  };
-
-  const boxIds = (d: DesignData, r: { x0: number; y0: number; x1: number; y1: number }) => {
-    const x0 = Math.min(r.x0, r.x1), x1 = Math.max(r.x0, r.x1), y0 = Math.min(r.y0, r.y1), y1 = Math.max(r.y0, r.y1);
-    const inBox = (p: Vec) => p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1;
-    const corners: Vec[] = [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }];
-    const ids: string[] = [];
-    for (const it of d.items) {
-      const f = runFrame(d, it.run);
-      if (!f) continue;
-      const q = itemQuad(it, f);
-      if (q.some(inBox) || corners.some((c) => insideQuad(c, q))) ids.push(it.id);
-    }
-    for (const op of d.openings) {
-      const f = runFrame(d, op.wall);
-      if (f && inBox(pointOn(f, op.offset + op.width / 2, 0))) ids.push(op.id);
-    }
-    return ids;
   };
 
   const handleBackgroundDown = (e: ReactPointerEvent<SVGSVGElement>) => {
@@ -782,7 +766,7 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
       const { target } = dr;
       if (dr.group) {
         const group = dr.group;
-        preview((d) => (dr.viewKind === "plan" ? moveGroup(d, group, dx, dy) : moveGroup(d, group, 0, 0, dx)));
+        preview((d) => (dr.viewKind === "plan" ? moveAll(d, group, dx, dy) : moveAll(d, group, 0, 0, dx)));
         return;
       }
       if (target.kind === "island") {
@@ -799,23 +783,33 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
         preview((d) => turnRun(d, target.id, angle));
         return;
       }
+      const plan = dr.viewKind === "plan";
       preview((d) => {
-        if (target.kind === "item") {
-          const next = dr.viewKind === "plan" ? dragInPlan(d, target.id, dx, dy, dr.newRunId) : slideAlongRun(d, target.id, dx);
-          // note where it landed: a piece dragged onto the floor takes the "add here" target with it
-          dr.landedOn = next.items.find((i) => i.id === target.id)?.run ?? null;
-          return next;
-        }
+        if (target.kind === "item") return plan ? dragFree(d, target.id, dx, dy, dr.newRunId, e.altKey) : slideAlongRun(d, target.id, dx);
         if (target.kind === "opening") {
           const op = d.openings.find((o) => o.id === target.id);
-          if (!op) return d;
-          const frame = runFrame(d, op.wall);
-          if (!frame) return d;
-          const delta = dr.viewKind === "plan" ? dx * frame.u.x + dy * frame.u.y : dx;
-          const next = Math.max(0, Math.min(frame.length - op.width, snap(dr.startOffset + delta, 0.5)));
-          return { ...d, openings: d.openings.map((o) => (o.id === op.id ? { ...o, offset: next } : o)) };
+          const frame = op && runFrame(d, op.wall);
+          if (!op || !frame) return d;
+          const c = openingCenter(d, op)!;
+          const next = plan ? openingAt(d, op, { x: c.x + dx, y: c.y + dy }) : { ...op, offset: Math.max(0, Math.min(frame.length - op.width, snap(op.offset + dx, 0.5))) };
+          return { ...d, openings: d.openings.map((o) => (o.id === op.id ? next : o)) };
         }
-        return d;
+        if (target.kind === "mep") return moveAll(d, new Set([target.id]), dx, dy);
+        if (target.kind === "partition") return movePartition(d, target.id, dx, dy);
+        const wall = d.partitions?.find((x) => x.id === target.id);
+        if (wall) {
+          // one end pulled: the other end stays
+          const first = target.kind === "end0";
+          const q = wallEnd(d, first ? { x: wall.x1, y: wall.y1 } : { x: wall.x0, y: wall.y0 }, p, { length: null, free: e.shiftKey, tol: 6, skip: wall.id });
+          return setPartition(d, first ? { ...wall, x0: q.x, y0: q.y } : { ...wall, x1: q.x, y1: q.y });
+        }
+        const n = d.planNotes?.find((x) => x.id === target.id);
+        if (!n || n.x === undefined || n.y === undefined) return d;
+        if (target.kind === "note") return n.kind === "dim" ? moveAll(d, new Set([n.id]), dx, dy) : setNote(d, n.id, { x: n.x + dx, y: n.y + dy });
+        const snapTo = { length: null, free: e.shiftKey, tol: 5 };
+        if (target.kind === "end0") { const q = wallEnd(d, { x: n.tx!, y: n.ty! }, p, snapTo); return setNote(d, n.id, { x: q.x, y: q.y }); }
+        const q = n.kind === "dim" ? wallEnd(d, { x: n.x, y: n.y }, p, snapTo) : p;
+        return setNote(d, n.id, { tx: q.x, ty: q.y });
       });
     };
     const up = (e: PointerEvent) => {
@@ -823,11 +817,15 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
       if (bx) {
         boxDrag.current = null;
         if (!bx.moved) {
-          if (!bx.additive) setSelectedId(null);
+          if (bx.additive) return;
+          // a click on the bare floor shows its finish, once nothing else is selected
+          const onFloor = !selectedIds.size && !surface && !!design.finishes?.uses.floor && insideRoom(design.room, bx.start);
+          setSelectedId(null);
+          if (onFloor) setSurface("floor");
           return;
         }
         const p = svgPoint(bx.svg, e.clientX, e.clientY);
-        const hits = boxIds(design, { x0: bx.start.x, y0: bx.start.y, x1: p.x, y1: p.y });
+        const hits = boxIds(design, { x0: bx.start.x, y0: bx.start.y, x1: p.x, y1: p.y }, showMep);
         selectAll(bx.additive ? [...new Set([...selectedIds, ...hits])] : hits);
         setBox(null);
         return;
@@ -835,7 +833,9 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
       const dr = drag.current;
       if (dr?.moved) {
         commit();
-        if (dr.landedOn) setActiveRun(dr.landedOn);
+        // the next thing clicked in the menu goes to the wall this one was taken to
+        const run = design.items.find((i) => i.id === dr.target.id)?.run ?? design.openings.find((o) => o.id === dr.target.id)?.wall;
+        if (run) setActiveRun(run);
       } else if (dr?.cycleTo) setSelectedId(dr.cycleTo);
       else if (dr?.collapseTo) setSelectedId(dr.collapseTo);
       drag.current = null;
@@ -848,7 +848,7 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
       window.removeEventListener("pointerup", up);
       window.removeEventListener("pointercancel", up);
     };
-  }, [begin, preview, commit, design, selectedIds, selectAll, setSelectedId]);
+  }, [begin, preview, commit, design, selectedIds, selectAll, setSelectedId, showMep, surface]);
 
   // ---------- drawing the room ----------
   // pieces stay on the wall with the same letter, so a redrawn room needs at least that many walls
@@ -857,6 +857,7 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
     ...design.room.walls.map((w, i) => (design.items.some((it) => it.run === w.id) || design.openings.some((o) => o.wall === w.id) ? i + 1 : 0)),
   );
   const startDrawing = () => {
+    setTool(null);
     setSelectedId(null);
     setView("plan");
     setDrawing(true);
@@ -866,6 +867,15 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
     setDrawing(false);
     setActiveRun(room.walls[0].id);
   };
+
+  const turnSelection = useCallback((step: number) => {
+    const id = uid();
+    // read the angle inside the edit, so holding R keeps turning
+    apply((d) => {
+      const island = d.islands.find((i) => i.id === selectedId);
+      return island ? turnRun(d, island.id, island.rotation + step) : selectedId ? turnPiece(d, selectedId, step, id) : d;
+    });
+  }, [apply, selectedId]);
 
   // ---------- keyboard ----------
   useEffect(() => {
@@ -918,6 +928,7 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
         flash(`${k === "x" ? "Cut" : "Copied"} ${n} piece${n === 1 ? "" : "s"}. Press Ctrl/Cmd+V to paste.`);
         return;
       }
+      if (tool) return; // the pencil takes the typed length, Enter and Escape
       if ((e.key === "Delete" || e.key === "Backspace") && selectedId) {
         e.preventDefault();
         removeSelected();
@@ -930,15 +941,9 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
       }
       // R turns a free standing piece or island; the arrows move or slide the selection
       if (e.key.toLowerCase() === "r" && !mod && !multi) {
-        const run = selectedIsland ?? (selectedItem ? itemRun(design, selectedItem) : null);
-        if (!run) return;
+        if (!selectedIsland && !selectedItem) return;
         e.preventDefault();
-        const step = e.shiftKey ? -15 : 15;
-        // read the angle inside the edit, so holding R keeps turning
-        apply((d) => {
-          const now = d.islands.find((i) => i.id === run.id);
-          return now ? turnRun(d, now.id, now.rotation + step) : d;
-        });
+        turnSelection(e.shiftKey ? -15 : 15);
         return;
       }
       if (e.key === "ArrowLeft" || e.key === "ArrowRight" || e.key === "ArrowUp" || e.key === "ArrowDown") {
@@ -947,8 +952,8 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
         const step = e.shiftKey ? 3 : 0.5;
         const sign = e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 1;
         const horiz = e.key === "ArrowLeft" || e.key === "ArrowRight";
-        if (multi) {
-          apply((d) => moveGroup(d, selectedIds, horiz ? sign * step : 0, horiz ? 0 : sign * step, sign * step));
+        if (multi || selectedPartition || selectedNote || selectedMep) {
+          apply((d) => moveAll(d, selectedIds, horiz ? sign * step : 0, horiz ? 0 : sign * step, sign * step));
           return;
         }
         // a piece standing on its own floor run moves across the floor, not along a run
@@ -962,43 +967,16 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [apply, design, drawing, flash, multi, previewing, undo, redo, removeSelected, selectAll, selectedId, selectedIds, selectedIsland, selectedItem, selectedOpening, setSelectedId, updateIsland, updateItem, updateOpening]);
+  }, [apply, design, drawing, flash, multi, previewing, undo, redo, removeSelected, selectAll, selectedId, selectedIds, selectedIsland, selectedItem, selectedMep, selectedNote, selectedOpening, selectedPartition, setSelectedId, tool, turnSelection, updateIsland, updateItem, updateOpening]);
 
-  // ---------- drag from the catalog (owner, 2026-11-21) ----------
-  const dropProduct = (e: React.DragEvent<HTMLDivElement>) => {
-    const id = e.dataTransfer.getData("text/x-product");
-    const p = activeCatalog.products.find((x) => x.id === id);
-    if (!p) return;
+  // ---------- dropping from the menu ----------
+  const dropped = (e: React.DragEvent<HTMLDivElement>) => {
+    const text = e.dataTransfer.getData(DRAG_TYPE);
+    if (!text) return;
     e.preventDefault();
-    const svg = e.currentTarget.querySelector("svg");
-    if (!svg) {
-      addProduct(p);
-      return;
-    }
-    const pt = svgPoint(svg as SVGSVGElement, e.clientX, e.clientY);
-    if (viewValid !== "plan") {
-      // a front view: its x axis is the offset along that wall or island
-      if (runFrame(design, viewValid)) addProduct(p, { run: viewValid, center: pt.x });
-      return;
-    }
-    // the top view: the wall or island the drop is nearest to, measured into the room
-    let best: { run: string; center: number; score: number } | null = null;
-    for (const f of allFrames(design)) {
-      const dx = pt.x - f.origin.x;
-      const dy = pt.y - f.origin.y;
-      const along = dx * f.u.x + dy * f.u.y;
-      const into = dx * f.n.x + dy * f.n.y;
-      const deep = f.kind === "island" ? 48 : 60;
-      if (along < -12 || along > f.length + (f.kind === "island" ? 48 : 12) || into < -18 || into > deep) continue;
-      if (f.kind === "wall" && f.open) continue;
-      const score = Math.abs(into - 12);
-      if (!best || score < best.score) best = { run: f.id, center: along, score };
-    }
-    if (!best) {
-      flash("Drop it next to a wall or an island.");
-      return;
-    }
-    addProduct(p, { run: best.run, center: best.center });
+    const what = JSON.parse(text) as AddSpec;
+    const svg = viewValid === "3d" ? null : e.currentTarget.querySelector("svg");
+    add(what, svg ? svgPoint(svg as SVGSVGElement, e.clientX, e.clientY) : undefined);
   };
 
   // ---------- on-screen buttons for the selection (owner, 2026-11-21: nothing needs the keyboard) ----------
@@ -1025,18 +1003,6 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
     apply(() => out.design);
     selectAll(out.ids);
   };
-  const turnSelection = (step: number) => {
-    const run = selectedIsland ?? (selectedItem ? itemRun(design, selectedItem) : null);
-    if (!run) {
-      flash("Pieces on a wall follow the wall. Drag a piece off the wall to turn it.");
-      return;
-    }
-    apply((d) => {
-      const now = d.islands.find((i) => i.id === run.id);
-      return now ? turnRun(d, now.id, now.rotation + step) : d;
-    });
-  };
-
   // ---------- preview ----------
   // The package is drawn at its real paper size, so it is scaled down to fit the window.
   const previewBody = useRef<HTMLDivElement | null>(null);
@@ -1075,9 +1041,25 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
   const record: DesignRecord = { ...initial, ...meta, data: design, updated_at: new Date().toISOString() };
 
   const runs = [
-    ...roomShape(design.room).walls.map((w) => ({ id: w.id, label: w.label, wall: true, open: !!w.open })),
-    ...design.islands.map((i) => ({ id: i.id, label: i.name, wall: false, open: false })),
+    ...roomShape(design.room).walls.map((w) => ({ id: w.id, label: w.label })),
+    ...(design.partitions ?? []).flatMap((p) => partitionFaces(design, p)).map((f) => ({ id: f.id, label: f.label })),
+    ...design.islands.map((i) => ({ id: i.id, label: i.name })),
   ];
+  const notes = keyNotes(design);
+  const canCopy = design.items.some((i) => selectedIds.has(i.id));
+  /** A new room drawn by a wizard or read from a photo: walls drawn inside the old one do not carry over. */
+  const fresh = (d: DesignData): DesignData => {
+    const { partitions, ...rest } = d;
+    const gone = new Set((partitions ?? []).flatMap((p) => [`${p.id}:a`, `${p.id}:b`]));
+    if (!gone.size) return d;
+    return {
+      ...rest,
+      openings: d.openings.filter((o) => !gone.has(o.wall)),
+      items: d.items.filter((i) => !gone.has(i.run)),
+      ...(d.mep ? { mep: { ...d.mep, items: d.mep.items.filter((m) => !m.wall || !gone.has(m.wall)) } } : {}),
+    };
+  };
+  const clean = fresh(design);
 
   // ---------- render ----------
   return (
@@ -1112,66 +1094,36 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
         </div>
       </header>
 
-      <nav className="steps no-print" aria-label="Steps">
-        {STEPS.map(([t, label], i) => (
-          <button key={t} className={`step ${tab === t ? "step-on" : ""}`} aria-current={tab === t ? "step" : undefined} onClick={() => openStep(t)}>
-            <span className="step-n">{i + 1}</span>
-            {label}
-          </button>
-        ))}
-      </nav>
-
       <div className="editor-body no-print">
         {/* ---------- left panel ---------- */}
         <aside className="panel panel-left">
-          {(tab === "cabinets" || tab === "mep") && (
-            <div className="run-picker">
-              <label className="field">
-                <span className="field-label">Add to</span>
-                <select className="input" value={activeRunValid} onChange={(e) => { setActiveRun(e.target.value); if (viewValid !== "plan" && viewValid !== "3d") setView(e.target.value); }}>
-                  {runs.filter((x) => tab === "cabinets" || (x.wall && !x.open)).map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
-                </select>
-              </label>
-              {tab === "cabinets" && design.items.length === 0 && !design.fromDrawing && (
-                <button className="btn btn-primary btn-fill" onClick={() => setWizard(true)}>Lay out the {kind} for me</button>
-              )}
-              {tab === "cabinets" && (design.items.length > 0 || design.fromDrawing) && !bath && isWall(design.room, activeRunValid) && (
-                <button className="btn btn-secondary btn-fill" onClick={fillActiveWall} title="Fills the empty parts of this wall with standard cabinets and fillers. Nothing already placed moves.">
-                  Fill {wallLabel(design.room, activeRunValid)} with cabinets
-                </button>
-              )}
-              {tab === "cabinets" && fillNotes && (
-                <div className="fill-notes" role="status">
-                  {fillNotes.map((n, i) => <p key={i}>{n}</p>)}
-                  <button className="btn btn-ghost btn-small" onClick={() => setFillNotes(null)}>OK</button>
-                </div>
-              )}
+          {fillNotes && (
+            <div className="fill-notes" role="status">
+              {fillNotes.map((n, i) => <p key={i}>{n}</p>)}
+              <button className="btn btn-ghost btn-small" onClick={() => setFillNotes(null)}>OK</button>
             </div>
           )}
-
-          {tab === "cabinets" && (
-            <ProductPicker
-              catalog={activeCatalog}
-              lines={cabinetLines}
-              lineId={pickerLineId}
-              onLine={setPickerLine}
-              search={search}
-              onSearch={setSearch}
-              onAdd={addProduct}
-              target={runLabel(design, activeRunValid)}
-              bath={bath}
-            />
-          )}
-
-          {tab === "room" && (
-            <div className="panel-scroll">
-              {fillNotes && (
-                <div className="fill-notes" role="status">
-                  {fillNotes.map((n, i) => <p key={i}>{n}</p>)}
-                  <button className="btn btn-ghost btn-small" onClick={() => setFillNotes(null)}>OK</button>
-                </div>
-              )}
-              <label className="btn btn-primary upload-btn">{design.fromDrawing ? "Read another hand drawing" : "Upload a hand drawing"}
+          <ItemMenu key={bath ? "bath" : "kitchen"}
+            catalog={activeCatalog}
+            lines={cabinetLines}
+            lineTitle={(l) => lineTitle(activeCatalog, l)}
+            lineId={pickerLineId}
+            onLine={setPickerLine}
+            bath={bath}
+            add={add}
+            electrical={<MepOptions design={design} apply={apply} />}
+            finishes={<>
+              <details className="more">
+                <summary>Cabinet and counter colors</summary>
+                <div className="stack"><DesignColors design={design} catalog={activeCatalog} cabinetLines={cabinetLines} lineId={designLineId} apply={apply} onLine={switchLine} /></div>
+              </details>
+              <details className="more">
+                <summary>Finish schedule details</summary>
+                <FinishPanel design={design} catalog={catalog} apply={apply} />
+              </details>
+            </>}
+            room={<>
+              <label className="btn btn-secondary upload-btn">{design.fromDrawing ? "Read another hand drawing" : "Upload a hand drawing"}
                 <input type="file" accept="image/*" onChange={(e) => { const f = e.target.files?.[0]; if (f) setSketch(f); e.target.value = ""; }} />
               </label>
               {design.drawingUrl && <a className="link-btn" href={design.drawingUrl} target="_blank" rel="noreferrer">See the hand drawing</a>}
@@ -1187,40 +1139,10 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
               <button className="btn btn-secondary" onClick={() => setWizard(true)}>
                 {design.items.length || design.fromDrawing ? "Start over with the wizard" : `Lay out the ${kind} for me`}
               </button>
-              <h3 className="cat-title">Doors and windows</h3>
-              <div className="chips">
-                <button className="btn btn-secondary btn-small" onClick={() => addOpening("door")}>+ Door</button>
-                <button className="btn btn-secondary btn-small" onClick={() => addOpening("window")}>+ Window</button>
-                <button className="btn btn-secondary btn-small" onClick={() => addOpening("opening")}>+ Doorway</button>
-              </div>
-              {design.openings.length > 0 && (
-                <ul className="list">
-                  {design.openings.map((o) => (
-                    <li key={o.id}>
-                      <button className={`list-btn ${selectedId === o.id ? "list-on" : ""}`} onClick={() => setSelectedId(o.id)}>
-                        {o.type === "door" ? "Door" : o.type === "window" ? "Window" : "Doorway"} · {wallLabel(design.room, o.wall)} · {fmtIn(o.width)}
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-              <RoomPanel design={design} apply={apply} flash={flash} selectedRun={activeRunValid} onSelectWall={(id) => setActiveRun(id)} onDraw={startDrawing} drawing={drawing} />
+              <RoomPanel design={design} apply={apply} flash={flash} selectedRun={selectedWall?.id ?? ""} onSelectWall={(id) => { setActiveRun(id); setSelectedId(id); }} onDraw={startDrawing} drawing={drawing} />
               <details className="more">
-              <summary>Islands, soffits and demolition</summary>
+              <summary>Soffits and demolition</summary>
               <div className="stack">
-              <h3 className="cat-title">Islands</h3>
-              <ul className="list">
-                {design.islands.map((i) => (
-                  <li key={i.id}>
-                    <button className={`list-btn ${selectedId === i.id ? "list-on" : ""}`} onClick={() => setSelectedId(i.id)}>
-                      {i.name}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-              <button className="btn btn-secondary" onClick={addIsland}>
-                Add island
-              </button>
               <h3 className="cat-title">Soffits</h3>
               {(design.soffits ?? []).map((so, i) => {
                 const len = wallLength(design.room, so.wall);
@@ -1271,12 +1193,8 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
               </label>
               </div>
               </details>
-            </div>
-          )}
-
-          {tab === "print" && (
-            <div className="panel-scroll stack">
-              <button className="btn btn-primary btn-fill" onClick={() => setPreviewing(true)}>Preview and print</button>
+            </>}
+            details={<>
               {(
                 [
                   ["customer_name", "Customer name"],
@@ -1308,26 +1226,8 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
               </label>
               <OrderItems design={design} apply={apply} />
               {uploadPhoto && <PhotosPanel design={design} apply={apply} uploadPhoto={uploadPhoto} flash={flash} />}
-            </div>
-          )}
-
-          {tab === "mep" && (
-            <MepPanel show={mepShow} setShow={setMepShow} design={design} apply={apply} selectedId={mepSel} setSelectedId={setMepSel}
-              wall={isWall(design.room, activeRunValid) ? activeRunValid : null} flash={flash} />
-          )}
-
-          {tab === "finishes" && (
-            <div className="panel-scroll stack">
-              <DesignColors design={design} catalog={activeCatalog} cabinetLines={cabinetLines} lineId={designLineId} apply={apply} onLine={switchLine} />
-              <FinishPanel design={design} catalog={catalog} apply={apply} />
-            </div>
-          )}
-
-          {STEPS.findIndex(([t]) => t === tab) < STEPS.length - 1 && (
-            <button className="btn btn-primary step-next" onClick={() => openStep(STEPS[STEPS.findIndex(([t]) => t === tab) + 1][0])}>
-              Next: {STEPS[STEPS.findIndex(([t]) => t === tab) + 1][1]}
-            </button>
-          )}
+            </>}
+          />
         </aside>
 
         {/* ---------- canvas ---------- */}
@@ -1340,31 +1240,32 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
                 <button className={`chip ${viewValid === "plan" ? "chip-on" : ""}`} onClick={() => setView("plan")}>
                   Top view
                 </button>
-                <button className={`chip ${viewValid === "3d" ? "chip-on" : ""}`} onClick={() => setView("3d")}>
+                <button className={`chip ${viewValid === "3d" ? "chip-on" : ""}`} onClick={() => { setView("3d"); setTool(null); }}>
                   3D view
                 </button>
-                {runs.map((r) => (
-                  <button
-                    key={r.id}
-                    className={`chip ${viewValid === r.id ? "chip-on" : ""}`}
-                    onClick={() => {
-                      setView(r.id);
-                      setActiveRun(r.id);
-                    }}
-                  >
-                    {r.label}
-                  </button>
-                ))}
+                <select className="input view-pick" aria-label="Front view of a wall" value={viewValid === "plan" || viewValid === "3d" ? "" : viewValid} onChange={(e) => { if (e.target.value) { setView(e.target.value); setActiveRun(e.target.value); setTool(null); } }}>
+                  <option value="">Wall views</option>
+                  {runs.map((r) => <option key={r.id} value={r.id}>{r.label}</option>)}
+                </select>
+                {viewValid === "plan" && (
+                  <span className="tools" role="toolbar" aria-label="Tools">
+                    <button className={`chip ${tool === null ? "chip-on" : ""}`} aria-pressed={tool === null} onClick={() => setTool(null)}>Select</button>
+                    <button className="chip" onClick={startDrawing}>Draw the room</button>
+                    <button className={`chip ${tool === "wall" ? "chip-on" : ""}`} aria-pressed={tool === "wall"} onClick={() => { setSelectedId(null); setTool("wall"); }}>Draw a wall</button>
+                    <button className={`chip ${tool === "dim" ? "chip-on" : ""}`} aria-pressed={tool === "dim"} onClick={() => { setSelectedId(null); setTool("dim"); }}>Measure</button>
+                    <button className="chip" onClick={() => add({ t: "note", kind: "key" })}>Note</button>
+                  </span>
+                )}
               </>
             )}
           </div>
-          {(selectedIds.size > 0 || hasClip) && !drawing && (
-            <div className="sel-bar" role="toolbar" aria-label="Selected pieces">
+          {((selectedIds.size > 0 && !selectedWall) || hasClip) && !drawing && !tool && viewValid !== "3d" && (
+            <div className="sel-float"><div className="sel-bar" role="toolbar" aria-label="Selected pieces">
               {selectedIds.size > 0 && <span className="sel-count">{selectedIds.size} selected</span>}
-              {selectedIds.size > 0 && <button className="btn btn-secondary" onClick={duplicateSelection}>Duplicate</button>}
-              {selectedIds.size > 0 && <button className="btn btn-secondary" onClick={copySelectionToClip}>Copy</button>}
+              {canCopy && <button className="btn btn-secondary" onClick={duplicateSelection}>Duplicate</button>}
+              {canCopy && <button className="btn btn-secondary" onClick={copySelectionToClip}>Copy</button>}
               {hasClip && <button className="btn btn-secondary" onClick={pasteFromClip}>Paste</button>}
-              {(selectedIsland || (selectedItem && itemRun(design, selectedItem))) && !multi && (
+              {(selectedIsland || (selectedItem && selectedItem.mountHeight <= 0)) && !multi && (
                 <>
                   <button className="btn btn-secondary" onClick={() => turnSelection(-15)} title="Turn left 15 degrees">Turn left</button>
                   <button className="btn btn-secondary" onClick={() => turnSelection(15)} title="Turn right 15 degrees">Turn right</button>
@@ -1372,17 +1273,17 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
               )}
               {selectedIds.size > 0 && <button className="btn btn-secondary sel-delete" onClick={removeSelected}>Delete</button>}
               {selectedIds.size > 0 && <button className="btn btn-ghost" onClick={() => setSelectedId(null)}>Done</button>}
-            </div>
+            </div></div>
           )}
           <div className="canvas-stage"
-            onDragOver={(e) => { if (e.dataTransfer.types.includes("text/x-product")) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; } }}
-            onDrop={dropProduct}>
+            onDragOver={(e) => { if (e.dataTransfer.types.includes(DRAG_TYPE)) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; } }}
+            onDrop={dropped}>
             {drawing ? (
               <DrawRoom room={design.room} minWalls={minWalls} onFinish={finishDrawing} onCancel={() => setDrawing(false)} flash={flash} />
             ) : viewValid === "3d" ? (
               <View3DPanel design={design} catalog={catalog} apply={apply} />
             ) : viewValid === "plan" ? (
-              <div ref={stageRef} className="stage-scale" onPointerDown={(e) => { if (e.target === e.currentTarget) { if (tab === "mep") setMepSel(null); else setSelectedId(null); } }}>
+              <div ref={stageRef} className="stage-scale" onPointerDown={(e) => { if (e.target === e.currentTarget) setSelectedId(null); }}>
               <PlanView
                 toScale={48}
                 zoom={zoom}
@@ -1392,10 +1293,21 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
                 selectedIds={selectedIds}
                 box={box}
                 problemIds={problemIds}
-                selectedRun={activeRunValid}
-                onTargetDown={tab === "mep" ? undefined : (e, t) => handleTargetDown("plan", e, t)}
-                onBackgroundDown={tab === "mep" ? () => setMepSel(null) : handleBackgroundDown}
-                mep={tab === "mep" ? { items: mepOf(design).items.filter((m) => mepShown(m, mepShow)), selectedId: mepSel, onDown: startMepDrag } : undefined}
+                selectedRun={selectedWall?.id}
+                onTargetDown={(e, t) => handleTargetDown("plan", e, t)}
+                onBackgroundDown={handleBackgroundDown}
+                mep={showMep && design.mep?.items.length ? { items: design.mep.items, selectedId, onDown: (e, id) => handleTargetDown("plan", e, { kind: "mep", id }) } : undefined}
+                notes={design.planNotes}
+                overlay={tool && (
+                  <Pencil key={tool} design={design} kind={tool} fs={6} onCancel={() => setTool(null)}
+                    onDone={(a, b) => {
+                      if (tool === "wall") addWall(a, b);
+                      else {
+                        const note: PlanNote = { id: uid(), kind: "dim", text: "", x: a.x, y: a.y, tx: b.x, ty: b.y };
+                        apply((d) => ({ ...d, planNotes: [...(d.planNotes ?? []), note] }));
+                      }
+                    }} />
+                )}
                 className="stage-true"
               />
               </div>
@@ -1412,6 +1324,17 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
                 className="stage-svg"
               />
             )}
+            {viewValid === "plan" && !drawing && notes.length > 0 && (
+              <aside className="key-notes" aria-label="Plan key notes">
+                <h3>Plan key notes</h3>
+                {notes.map((n, i) => (
+                  <div key={n.id} className={`key-note ${selectedId === n.id ? "key-note-on" : ""}`}>
+                    <button onClick={() => setSelectedId(n.id)} aria-label={`Select note ${i + 1}`}>{i + 1}</button>
+                    <textarea rows={2} aria-label={`Note ${i + 1}`} value={n.text} onChange={(e) => apply((d) => setNote(d, n.id, { text: e.target.value }))} />
+                  </div>
+                ))}
+              </aside>
+            )}
           </div>
           <div className="canvas-foot">
             {notice && <div className="notice">{notice}</div>}
@@ -1427,11 +1350,15 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
                   </span>
                 </span>
               )}
+              {tool && <span className="tool-hint">{tool === "wall" ? "Press and pull to draw a wall, or type its length and press Enter. Esc to finish." : "Press and pull to measure. Esc to finish."}</span>}
+              {viewValid === "plan" && !drawing && !tool && !!design.mep?.items.length && (
+                <label className="check foot-check"><input type="checkbox" checked={showMep} onChange={(e) => setShowMep(e.target.checked)} />Show plugs and lights</label>
+              )}
               <button className="link-btn" onClick={() => setHelp((h) => !h)} aria-expanded={help}>{help ? "Hide shortcuts" : "Shortcuts"}</button>
             </div>
             {help && (
               <span className="muted">
-                Drag a piece a foot off its wall to stand it on the floor; the grip behind it, or R, turns it. Arrow keys nudge 1/2&quot; (Shift for 3&quot;).
+                Pieces go against a wall when they are close to it; hold Alt while dragging to keep one off. R turns a piece. Arrow keys nudge 1/2&quot; (Shift for 3&quot;).
                 Shift-click or drag a box to pick several. Delete removes. Ctrl/Cmd+C copies, V pastes, D duplicates, Z undoes.
               </span>
             )}
@@ -1454,14 +1381,16 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
               item={selectedItem}
               design={design}
               catalog={activeCatalog}
-              runs={runs}
               update={(patch) => updateItem(selectedItem.id, patch)}
               swap={(p) => swapProduct(selectedItem, p)}
               remove={removeShown}
-              lift={() => liftOntoFloor(selectedItem)}
               turn={(angle) => {
-                const run = itemRun(design, selectedItem);
-                if (run) apply((d) => turnRun(d, run.id, angle));
+                const id = uid();
+                apply((d) => {
+                  const it = d.items.find((i) => i.id === selectedItem.id);
+                  const at = it && itemPlacement(d, it);
+                  return at && Math.abs(angleGap(at.angle, angle)) > 0.01 ? turnPiece(d, it.id, angle - at.angle, id) : d;
+                });
               }}
               duplicate={() => {
                 const copy: PlacedItem = { ...selectedItem, id: uid() };
@@ -1480,6 +1409,27 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
               turn={(angle) => apply((d) => turnRun(d, selectedIsland.id, angle))}
               remove={removeShown}
             />
+          ) : selectedPartition ? (
+            <PartitionInspector key={selectedPartition.id} p={selectedPartition} design={design} apply={apply} remove={removeShown} />
+          ) : selectedNote ? (
+            <NoteInspector key={selectedNote.id} note={selectedNote} no={notes.indexOf(selectedNote) + 1} apply={apply} remove={removeShown} />
+          ) : selectedMep ? (
+            <MepInspector key={selectedMep.id} design={design} apply={apply} item={selectedMep} onSelect={setSelectedId} flash={flash} remove={removeShown} />
+          ) : selectedWall ? (
+            <div className="inspector">
+              <div className="insp-head"><div className="insp-label">{wallLabel(design.room, selectedWall.id)}</div></div>
+              <RoomPanel design={design} apply={apply} flash={flash} selectedRun={selectedWall.id} onSelectWall={setSelectedId} onDraw={startDrawing} drawing={drawing} only={selectedWall.id} />
+              <div className="insp-actions">
+                <button className="btn btn-secondary" onClick={() => setView(selectedWall.id)}>Front view</button>
+                {!selectedWall.open && <button className="btn btn-secondary" onClick={() => paintSurface(design.finishes?.uses.walls?.material ?? "paint", pointOn(runFrame(design, selectedWall.id)!, 1, -1))}>Paint or tile</button>}
+                {!selectedWall.open && !bath && <button className="btn btn-secondary" onClick={() => fillThisWall(selectedWall.id)}>Fill with cabinets</button>}
+              </div>
+            </div>
+          ) : surface ? (
+            <SurfaceInspector key={surface} design={design} use={surface} apply={apply} remove={() => {
+              apply((d) => { const f = finishesOf(d); const uses = { ...f.uses }; delete uses[surface]; return { ...d, finishes: { ...f, uses } }; });
+              setSurface(null);
+            }} />
           ) : (
             <div className="inspector">
               <div className="insp-head">
@@ -1543,7 +1493,10 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
               <b>Upload or take a photo of it</b>
               <input type="file" accept="image/*" onChange={(e) => { const f = e.target.files?.[0]; if (f) setSketch(f); e.target.value = ""; }} />
             </label>
-            <h2 className="start-or">No drawing? Design it here</h2>
+            <button className="wiz-choice start-choice start-upload" onClick={() => { setAsked(true); startDrawing(); }}>
+              <b>Draw the room with the pencil</b>
+            </button>
+            <h2 className="start-or">Or have it laid out for you</h2>
             <div className="wiz-grid">
               {([["kitchen", "Kitchen", "Cabinets, appliances, counters"], ["bathroom", "Bathroom", "Shower or tub, toilet, vanity"], ["shower", "Shower only", "Size, tile, glass and plumbing"]] as const).map(([t, name, sub]) => (
                 <button key={t} className="wiz-choice start-choice" onClick={() => startAs(t, true)}>
@@ -1561,25 +1514,23 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
       )}
 
       {sketch && (
-        <DrawingUpload first={sketch} design={design} catalog={activeCatalog} uploadPhoto={uploadPhoto} onClose={() => setSketch(null)}
+        <DrawingUpload first={sketch} design={clean} catalog={activeCatalog} uploadPhoto={uploadPhoto} onClose={() => setSketch(null)}
           onDone={(built, notes) => {
             apply(() => built);
             setAsked(true);
             setSketch(null);
-            setTab("room");
             setView("plan");
             setSelectedId(null);
             setActiveRun("A");
-            setFillNotes(["Your room is drawn to scale. Check the doors and windows, then add cabinets in step 2.", ...notes]);
+            setFillNotes(["Your room is drawn to scale. Check the doors and windows, then drag in what you need.", ...notes]);
           }} />
       )}
 
       {wizard && bath && (
-        <BathWizard type={roomTypeOf(design) === "shower" ? "shower" : "bathroom"} design={design} catalog={activeCatalog} onClose={() => setWizard(false)}
+        <BathWizard type={roomTypeOf(design) === "shower" ? "shower" : "bathroom"} design={clean} catalog={activeCatalog} onClose={() => setWizard(false)}
           onDone={(built, notes) => {
             apply(() => built);
             setWizard(false);
-            setTab("cabinets");
             setView("plan");
             setSelectedId(null);
             setActiveRun("A");
@@ -1588,14 +1539,13 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
       )}
 
       {wizard && !bath && (
-        <KitchenWizard design={design} catalog={activeCatalog} onClose={() => setWizard(false)}
+        <KitchenWizard design={clean} catalog={activeCatalog} onClose={() => setWizard(false)}
           onDone={(built, notes) => {
             apply(() => ({ ...built, roomType: "kitchen" }));
             setWizard(false);
-            setTab("cabinets");
             setView("plan");
             setSelectedId(null);
-            setFillNotes(["Your kitchen is laid out. Drag any piece to move it, click one to change it, or use Fill on a wall.", ...notes]);
+            setFillNotes(["Your kitchen is laid out. Drag any piece to move it, click one to change it, or click a wall to fill it with cabinets.", ...notes]);
           }} />
       )}
 
@@ -1610,139 +1560,29 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
 
 // ---------------------------------------------------------------------------
 
-function ProductPicker({
-  catalog,
-  lines,
-  lineId,
-  onLine,
-  search,
-  onSearch,
-  onAdd,
-  target,
-  bath,
-}: {
-  catalog: Catalog;
-  lines: ProductLine[];
-  lineId: string | null;
-  onLine: (id: string) => void;
-  search: string;
-  onSearch: (s: string) => void;
-  onAdd: (p: Product) => void;
-  target: string;
-  bath: boolean;
-}) {
-  const [open, setOpen] = useState<Set<Category | "ready">>(new Set(bath ? ["fixture", "ready"] : ["base"]));
-  const [size, setSize] = useState<number | null>(null);
-  const q = search.trim().toLowerCase();
-  const inLine = catalog.products.filter((p) => p.line_id === lineId || p.category === "appliance" || p.line_id === FIXTURE_LINE || p.line_id === VANITY_LINE);
-  const matches = q
-    ? inLine.filter((p) => p.sku.toLowerCase().includes(q) || p.name.toLowerCase().includes(q) || (p.description ?? "").toLowerCase().includes(q))
-    : inLine;
-  const sorted = [...matches].sort((a, b) => a.sort - b.sort || a.sku.localeCompare(b.sku, undefined, { numeric: true }));
-  const line = catalog.lines.find((l) => l.id === lineId);
-
-  return (
-    <div className="panel-scroll">
-      {lines.length > 1 && <label className="field">
-        <span className="field-label">Show cabinets from</span>
-        <select className="input" value={lineId ?? ""} onChange={(e) => onLine(e.target.value)}>
-          {lines.map((l) => (
-            <option key={l.id} value={l.id}>
-              {lineTitle(catalog, l)}
-            </option>
-          ))}
-        </select>
-      </label>}
-      <input className="input" type="search" placeholder="Search SKU or name, e.g. W3036" value={search} onChange={(e) => onSearch(e.target.value)} aria-label="Search products" />
-      {!lines.length && <p className="muted">No cabinets in the catalog yet. An admin can add them under Catalog &gt; Import.</p>}
-      {(bath ? BATH_GROUPS : KITCHEN_GROUPS).map((cat) => {
-        const picks = cat === "fixture" && !q;
-        const ready = cat === "ready";
-        const list = ready ? sorted.filter((p) => p.line_id === VANITY_LINE && (q || !size || vanitySize(p) === size)) : sorted.filter((p) => p.category === cat && p.line_id !== VANITY_LINE && (!picks || FIXTURE_PICKS.includes(p.id)));
-        if (!list.length) return null;
-        const isOpen = q !== "" || open.has(cat);
-        return (
-          <section key={cat} className="cat-group">
-            <button
-              className="cat-title cat-toggle"
-              aria-expanded={isOpen}
-              onClick={() =>
-                setOpen((s) => {
-                  const n = new Set(s);
-                  if (n.has(cat)) n.delete(cat);
-                  else n.add(cat);
-                  return n;
-                })
-              }
-            >
-              <span>{ready ? "Finished vanities" : cat === "vanity" ? "Vanity cabinets" : CATEGORY_LABEL[cat]}</span>
-              <span className="muted">
-                {list.length} {isOpen ? "\u2212" : "+"}
-              </span>
-            </button>
-            {isOpen && ready && !q && (
-              <div className="chips chips-sizes" role="group" aria-label="Vanity width" style={{ marginBottom: 8 }}>
-                {[null, ...VANITY_SIZES].map((s) => (
-                  <button key={s ?? "all"} className={`chip chip-size ${size === s ? "chip-on" : ""}`} aria-pressed={size === s} onClick={() => setSize(s)}>{s ? `${s}"` : "All"}</button>
-                ))}
-              </div>
-            )}
-            {isOpen && (
-              <div className="prod-list">
-                {list.map((p) => (
-                  <button key={p.id} className="prod-row" onClick={() => onAdd(p)} draggable={p.placeable}
-                    onDragStart={(e) => { e.dataTransfer.setData("text/x-product", p.id); e.dataTransfer.effectAllowed = "copy"; }}
-                    title={`${p.description ?? p.name}\n${p.placeable ? `Click to add to ${target}, or drag it onto a wall` : "Click to add to the order list"}`}>
-                    {p.category === "fixture" && !ready ? <span className="prod-fixture">{picks ? PICK_NAME[p.id] : p.name}</span> : <>
-                    {p.image_url ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img src={p.image_url} alt="" className="prod-thumb" loading="lazy" />
-                    ) : (
-                      <span className="prod-thumb prod-thumb-empty">{p.sku.slice(0, 3)}</span>
-                    )}
-                    <span className="prod-text">
-                      <span className="prod-sku">{ready ? p.name.split(" vanity, ")[0] : p.sku}</span>
-                      <span className="prod-name">{ready ? p.name.split(" vanity, ")[1] : p.name}</span>
-                    </span>
-                    <span className="prod-dims tabular">{dims(p)}</span>
-                    </>}
-                  </button>
-                ))}
-              </div>
-            )}
-          </section>
-        );
-      })}
-      {q && !sorted.length && <p className="muted">Nothing in {lineTitle(catalog, line)} matches &quot;{search}&quot;.</p>}
-    </div>
-  );
-}
-
 function Swatch({ color, image, size = 22 }: { color: string; image: string | null; size?: number }) {
   return <span className="swatch" style={{ width: size, height: size, background: image ? `center / cover url(${image})` : color }} />;
 }
+
+const FIXTURE_COLORS: [string, string | null][] = [["White", null], ["Biscuit", "#E9DFC8"], ["Light gray", "#C9CBCC"], ["Matte black", "#3A3C3E"], ["Copper", "#B87449"]];
 
 function ItemInspector({
   item,
   design,
   catalog,
-  runs,
   update,
   swap,
   remove,
   duplicate,
-  lift,
   turn,
 }: {
   item: PlacedItem;
   design: DesignData;
   catalog: Catalog;
-  runs: { id: string; label: string; wall: boolean; open: boolean }[];
   update: (p: Partial<PlacedItem>) => void;
   swap: (p: Product) => void;
   remove: () => void;
   duplicate: () => void;
-  lift: () => void;
   turn: (angle: number) => void;
 }) {
   const product = catalog.products.find((p) => p.id === item.productId);
@@ -1779,40 +1619,11 @@ function ItemInspector({
         {product?.description && <div className="insp-desc">{product.description}</div>}
       </div>
 
-      <label className="field">
-        <span className="field-label">Location</span>
-        <select
-          className="input"
-          value={item.run}
-          onChange={(e) => {
-            const run = e.target.value;
-            const offset = firstFreeOffset({ ...design, items: design.items.filter((i) => i.id !== item.id) }, run, item.width, [item.mountHeight, item.mountHeight + item.height]);
-            update({ run, offset });
-          }}
-        >
-          {runs
-            .filter((r) => r.id === item.run || (r.wall && !r.open) || !wallHung)
-            .map((r) => (
-              <option key={r.id} value={r.id}>
-                {r.label}
-              </option>
-            ))}
-        </select>
-      </label>
-
-      {onFloorRun ? (
+      {!wallHung && (
         <div className="field">
-          <span className="field-label">{alone ? "Angle on the floor" : `Angle (turns all of ${onFloorRun.name})`}</span>
-          <AngleInput id="it-ang" value={onFloorRun.rotation} onChange={turn} />
+          <span className="field-label">{!onFloorRun || alone ? "Angle" : `Angle (turns all of ${onFloorRun.name})`}</span>
+          <AngleInput id="it-ang" value={itemPlacement(design, item)?.angle ?? 0} onChange={turn} />
         </div>
-      ) : (
-        !wallHung && (
-          <div className="field">
-            <button className="btn btn-secondary" onClick={lift}>
-              Put on the open floor
-            </button>
-          </div>
-        )
       )}
 
       {siblings.length > 1 && (
@@ -1824,7 +1635,7 @@ function ItemInspector({
                 key={p.id}
                 className={`chip chip-size ${p.id === item.productId ? "chip-on" : ""}`}
                 onClick={() => swap(p)}
-                title={`${p.name}: ${dims(p)}`}
+                title={`${p.name}: ${dimsText(p)}`}
               >
                 {p.style === "ready_vanity" ? p.name.replace(" vanity", "") : p.category === "fixture" ? `${p.width} x ${p.style === "mirror" ? p.height : p.depth}` : p.sku}
               </button>
@@ -1897,6 +1708,21 @@ function ItemInspector({
         </div>
       )}
 
+      {item.category === "fixture" && item.style !== "mirror" && item.style !== "shower" && (
+        <div className="field">
+          <span className="field-label">Color</span>
+          <div className="swatch-grid">
+            {FIXTURE_COLORS.map(([name, hex]) => (
+              <button key={name} className={`swatch-btn ${(item.tint ?? null) === hex ? "swatch-on" : ""}`} onClick={() => update({ tint: hex ?? undefined })}>
+                <Swatch color={hex ?? "#FFFFFF"} image={null} />
+                <span>{name}</span>
+              </button>
+            ))}
+            <label className="swatch-btn"><input type="color" className="swatch-pick" value={item.tint ?? "#FFFFFF"} onChange={(e) => update({ tint: e.target.value })} /><span>Any color</span></label>
+          </div>
+        </div>
+      )}
+
       {item.category !== "appliance" && item.category !== "fixture" && (
         <div className="field">
           <span className="field-label">Color</span>
@@ -1928,25 +1754,14 @@ function ItemInspector({
 }
 
 function OpeningInspector({ op, design, update, remove }: { op: Opening; design: DesignData; update: (p: Partial<Opening>) => void; remove: () => void }) {
-  const len = wallLength(design.room, op.wall);
+  const frame = runFrame(design, op.wall);
+  const len = frame?.length ?? 0;
   return (
     <div className="inspector">
       <div className="insp-head">
         <div className="insp-label">{op.type === "door" ? "Door" : op.type === "window" ? "Window" : "Open doorway"}</div>
-        <div className="muted">{wallLabel(design.room, op.wall)}</div>
+        <div className="muted">{frame?.label}</div>
       </div>
-      <label className="field">
-        <span className="field-label">Wall</span>
-        <select className="input" value={op.wall} onChange={(e) => update({ wall: e.target.value, offset: 0 })}>
-          {roomShape(design.room)
-            .walls.filter((w) => !w.open || w.id === op.wall)
-            .map((w) => (
-              <option key={w.id} value={w.id}>
-                {w.label}
-              </option>
-            ))}
-        </select>
-      </label>
       <div className="grid2">
         <LengthInput id="op-off" label="From left end" value={op.offset} min={0} max={len} onChange={(v) => update({ offset: v })} hint={`${fmtIn(len - op.offset - op.width)} to right end`} />
         <LengthInput id="op-w" label="Width" value={op.width} min={6} max={len} onChange={(v) => update({ width: v })} />
@@ -2215,20 +2030,6 @@ function PhotosPanel({
       </div>
     </div>
   );
-}
-
-function insideQuad(p: Vec, q: Vec[]): boolean {
-  let sign = 0;
-  for (let i = 0; i < q.length; i++) {
-    const a = q[i];
-    const b = q[(i + 1) % q.length];
-    const c = (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
-    if (Math.abs(c) < 1e-9) continue;
-    const s = Math.sign(c);
-    if (sign === 0) sign = s;
-    else if (s !== sign) return false;
-  }
-  return true;
 }
 
 /**

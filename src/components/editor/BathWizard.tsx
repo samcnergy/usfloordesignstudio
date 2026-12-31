@@ -6,6 +6,7 @@
 
 import { useMemo, useState } from "react";
 import { buildBath, defaultBathSpec, type BathSpec, type Bathing, type SinkChoice } from "@/lib/bath-wizard";
+import { FIXTURE_LINE } from "@/lib/fixtures";
 import type { Catalog, DesignData, ShowerSpec } from "@/lib/types";
 import { WizardLength } from "./KitchenWizard";
 
@@ -24,7 +25,7 @@ export function BathWizard({ type, design, catalog, onDone, onClose }: {
   const stall = spec.bathing === "shower" || spec.bathing === "both";
   const steps = alone ? ["Size", "Shower"] : ["Size and door", "Fixtures", ...(stall ? ["Shower"] : []), "Look"];
   const step = steps[Math.min(at, steps.length - 1)];
-  const lines = useMemo(() => catalog.lines.filter((l) => catalog.products.some((p) => p.line_id === l.id && p.category === "vanity" && p.placeable)), [catalog]);
+  const lines = useMemo(() => catalog.lines.filter((l) => l.id !== FIXTURE_LINE && catalog.products.some((p) => p.line_id === l.id && p.category === "vanity" && p.placeable)), [catalog]);
   const lineId = spec.lineId && lines.some((l) => l.id === spec.lineId) ? spec.lineId : (lines[0]?.id ?? null);
   const finishes = catalog.finishes.filter((f) => f.line_id === lineId);
   const choice = (on: boolean) => `wiz-choice ${on ? "wiz-choice-on" : ""}`;

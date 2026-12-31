@@ -17,7 +17,8 @@ import { ElevationView, elevationPaperSize, type ElevationRefs } from "@/compone
 import { counterLayout, counterRuns } from "@/lib/countertop";
 import { PlanView, planBox, type ElevationMark } from "@/components/drawing/PlanView";
 import { View3D, DEFAULT_CAMERA } from "@/components/drawing/View3D";
-import { allFrames, roomShape } from "@/lib/geometry";
+import { allFrames, partitionFaces, roomShape, runFrame } from "@/lib/geometry";
+import { keyNotes } from "@/lib/free";
 import { BASE_TOP, COUNTER_STYLES, doorReach } from "@/lib/plan";
 import { needsDemoPlan, newOpeningKeys } from "@/lib/demo";
 import { CURB_H, hasShower, isBath, showerFront, showerInside, showerOf, showerSides, showerSummary, tiledWalls } from "@/lib/bath";
@@ -160,7 +161,7 @@ export function PrintSheet({ record, catalog, paper = "tabloid" }: { record: Des
     return (
       <div className="ds-plan-draw" style={{ display: "flex", flexDirection: fit.widths ? "row" : "column", alignItems: "flex-start", gap: fit.widths ? `${GAP}in` : "0.06in" }}>
         <div style={fit.widths && { width: `${fit.widths[0]}in`, flex: "none" }}>
-          <PlanView design={design} catalog={catalog} print={{ scale: fit.scale.k }} {...props} marks={undefined} cut={undefined} />
+          <PlanView design={design} catalog={catalog} print={{ scale: fit.scale.k }} {...props} marks={undefined} cut={undefined} notes={undefined} />
           <TitleMarker n={1} title={t} scale={fit.scale.label} />
         </div>
         <div style={fit.widths && { width: `${fit.widths[1]}in`, flex: "none" }}>
@@ -194,6 +195,8 @@ export function PrintSheet({ record, catalog, paper = "tabloid" }: { record: Des
   const walls = wallsFromNorth(design, shape.walls).filter(
     (w) => design.items.some((i) => i.run === w.id) || liveOpenings(design).some((o) => o.wall === w.id),
   );
+  // an inner wall is drawn from each side that has something on it (a door alone shows once)
+  const inner = (design.partitions ?? []).flatMap((p) => partitionFaces(design, p)).filter((f) => design.items.some((i) => i.run === f.id) || liveOpenings(design).some((o) => o.wall === f.id));
   const seen = new Map<string, number>();
   for (const w of walls) seen.set(directions.get(w.id) ?? "", (seen.get(directions.get(w.id) ?? "") ?? 0) + 1);
   const elevTitles = new Map<string, string>();
@@ -202,10 +205,11 @@ export function PrintSheet({ record, catalog, paper = "tabloid" }: { record: Des
     const twin = (seen.get(dir) ?? 0) > 1 ? ` (${w.label.toUpperCase()})` : "";
     elevTitles.set(w.id, `${room.toUpperCase()} ${dir} WALL${twin} ELEVATION${w.open ? " (OPEN)" : ""}`);
   }
+  for (const f of inner) elevTitles.set(f.id, `${room.toUpperCase()} ${f.label.toUpperCase()} ELEVATION`);
   for (const isl of design.islands.filter((i) => design.items.some((x) => x.run === i.id))) {
     elevTitles.set(isl.id, `${room.toUpperCase()} ${isl.name.toUpperCase()} ELEVATION`);
   }
-  const runs = [...walls.map((w) => w.id), ...design.islands.filter((i) => design.items.some((x) => x.run === i.id)).map((i) => i.id)];
+  const runs = [...walls.map((w) => w.id), ...inner.map((f) => f.id), ...design.islands.filter((i) => design.items.some((x) => x.run === i.id)).map((i) => i.id)];
   const elevSpace = { width: area.width, height: area.height - MARKER };
   const elevations: Elevation[] = runs.flatMap((run, i) => {
     const withRefs = !!refsFor(run);
@@ -244,7 +248,7 @@ export function PrintSheet({ record, catalog, paper = "tabloid" }: { record: Des
   // which sheet each elevation is drawn on, for the split bubbles that point to it
   const elevSheet = new Map<string, string>();
   elevationSheets.forEach((rows, si) => rows.flat().forEach((e) => elevSheet.set(e.run, sheetId(2, si + 1))));
-  const marks: ElevationMark[] = elevations.filter((e) => shape.walls.some((w) => w.id === e.run)).map((e) => ({ wallId: e.run, n: e.n, sheet: elevSheet.get(e.run) }));
+  const marks: ElevationMark[] = elevations.filter((e) => runFrame(design, e.run)?.kind === "wall").map((e) => ({ wallId: e.run, n: e.n, sheet: elevSheet.get(e.run) }));
   const refSheet = cut ? elevSheet.get(cut.run) : undefined;
 
   // ---------- the cabinet schedule, as many sheets as it needs ----------
@@ -292,9 +296,15 @@ export function PrintSheet({ record, catalog, paper = "tabloid" }: { record: Des
     id: planId, title: `${room} Floor Plan`, scale: planScale.label,
     body: (
       <div className="ds-plan">
-        {drawPlan(`${room} Floor Plan`, planScale, { marks: marks, cut: cut ? { run: cut.run, s: cut.base.offset + cut.base.width / 3, n: 1, sheet: secSheet } : undefined })}
+        {drawPlan(`${room} Floor Plan`, planScale, { notes: design.planNotes, marks: marks, cut: cut ? { run: cut.run, s: cut.base.offset + cut.base.width / 3, n: 1, sheet: secSheet } : undefined })}
         <aside className="ds-plan-side" style={{ width: `${notesWidth}in` }}>
           <div className="ds-north"><NorthArrow angle={northAngle(design)} /></div>
+          {keyNotes(design).length > 0 && (
+            <>
+              <h4>Plan key notes</h4>
+              <ul className="ds-keynotes">{keyNotes(design).map((n, i) => <li key={n.id}><b>{i + 1}</b><span>{n.text}</span></li>)}</ul>
+            </>
+          )}
           <h4>Legend</h4>
           <PlanLegend section={!!cut} soffit={(design.soffits ?? []).length > 0} />
           <h4>Plan notes</h4>
@@ -305,7 +315,7 @@ export function PrintSheet({ record, catalog, paper = "tabloid" }: { record: Des
       </div>
     ),
   });
-  addEnlarged(planId, `${room} Floor Plan`, planScale, { marks: marks, cut: cut ? { run: cut.run, s: cut.base.offset + cut.base.width / 3, n: 1, sheet: secSheet } : undefined });
+  addEnlarged(planId, `${room} Floor Plan`, planScale, { notes: design.planNotes, marks: marks, cut: cut ? { run: cut.run, s: cut.base.offset + cut.base.width / 3, n: 1, sheet: secSheet } : undefined });
 
   schedulePages.forEach((rows, pi) => add({
     id: sheetId(1, 2 + pi), title: schedulePages.length > 1 ? `${listName} (${pi + 1} of ${schedulePages.length})` : listName, scale: "None",

@@ -7,13 +7,15 @@
 // line countertop, wall and tall cabinets solid, appliance doors open, and
 // three dimension strings with centerlines.
 
-import type { PointerEvent as ReactPointerEvent } from "react";
-import type { DesignData, Island, Opening, PlacedItem } from "@/lib/types";
+import type { CSSProperties, PointerEvent as ReactPointerEvent, ReactNode } from "react";
+import type { DesignData, Island, Opening, PlacedItem, PlanNote } from "@/lib/types";
 import { liveOpenings } from "@/lib/types";
-import { allFrames, insideRoom, islandDepth, islandFrame, islandRect, itemCenter, itemLabel, itemRect, itemQuad, pointOn, pointsAttr, roomShape, runQuad, type RunFrame, type Vec } from "@/lib/geometry";
+import { allFrames, insideQuad, insideRoom, openingsOn, partitionQuad, islandDepth, islandFrame, islandRect, itemCenter, itemLabel, itemRect, itemQuad, pointOn, pointsAttr, roomShape, runQuad, type RunFrame, type Vec } from "@/lib/geometry";
 import { fmtFtIn, fmtIn } from "@/lib/units";
 import { DimAligned, DimChain } from "./dims";
 import { MepLayer } from "./MepSymbols";
+import { NotesLayer } from "./NotesLayer";
+import { clearAcross } from "@/lib/free";
 import { BacksplashTags, FinishCross, FloorPattern } from "./FinishSymbols";
 import type { FinishData, FinishUse } from "@/lib/finishes";
 import { blockingSpans } from "@/lib/demo";
@@ -146,7 +148,11 @@ function screenBox(design: DesignData, k: number) {
 /** Elevation markers for the printed plan: which wall each looks at and its number (north wall first, clockwise). */
 export type ElevationMark = { wallId: string; n: number; sheet?: string };
 
-export function PlanView({ design, catalog, selectedId, selectedIds, problemIds, onTargetDown, onBackgroundDown, className, selectedRun, box, print, marks, room, mep, finish, demo, counter, cut, soffit, toScale, zoom = 1 }: ViewProps & {
+export function PlanView({ design, catalog, selectedId, selectedIds, problemIds, onTargetDown, onBackgroundDown, className, selectedRun, box, print, marks, room, mep, finish, demo, counter, cut, soffit, notes, overlay, toScale, zoom = 1 }: ViewProps & {
+  /** The notes and measurements on the plan. */
+  notes?: PlanNote[];
+  /** Drawn over everything: the pencil. */
+  overlay?: ReactNode;
   /** On screen, draw at this scale (real inches per inch, 48 for 1/4" to the foot) instead of filling the space. */
   toScale?: number;
   /** Magnifies the scaled drawing as a whole, like a page on screen; its scale does not change. */
@@ -178,14 +184,17 @@ export function PlanView({ design, catalog, selectedId, selectedIds, problemIds,
   const mono = !!print;
   const frames = new Map(allFrames(design).map((f) => [f.id, f]));
 
+  // on screen the floor and walls show in the colors picked for them
+  const uses = design.finishes?.uses;
+
   const down = (target: DrawTarget) => (e: ReactPointerEvent<SVGElement>) => {
     if (!onTargetDown) return;
     e.stopPropagation();
     onTargetDown(e, target);
   };
 
-  const hangs = (i: PlacedItem) => i.mountHeight > 0 && i.style !== "ready_vanity"; // a wall-hung vanity is not above anything
-  const lower = design.items.filter((i) => !hangs(i));
+  const hangs = (i: PlacedItem) => i.mountHeight > 0 && i.style !== "ready_vanity" && i.style !== "sink"; // a wall-hung vanity is not above anything
+  const lower = design.items.filter((i) => !hangs(i)).sort((a, b) => Number(a.style === "sink") - Number(b.style === "sink"));
   const upper = design.items.filter(hangs);
 
   // the selected island, or the floor run the selected piece stands on, gets a turn handle
@@ -211,7 +220,7 @@ export function PlanView({ design, catalog, selectedId, selectedIds, problemIds,
       ? Math.max(0, ...design.items.filter((o) => o.run === it.run && o.mountHeight > 0 && o.offset < it.offset + it.width - 0.01 && it.offset < o.offset + o.width - 0.01).map((o) => o.depth))
       : 0;
     const labelPoint = pointOn(frame, it.offset + it.width / 2, isUpper ? Math.min(it.depth * 0.38, 5) : cover > 0 ? Math.max(cover + (it.depth - cover) / 2, it.depth * 0.66) : it.depth * 0.66);
-    const label = it.category === "fixture" ? (it.style === "mirror" ? "" : itemLabel(it)) : itemLabel(it);
+    const label = it.category === "fixture" ? (it.style === "mirror" || it.style === "sink" ? "" : itemLabel(it)) : itemLabel(it);
     if (it.style === "toilet") { const p = pointOn(frame, it.offset + it.width / 2, 4.4); labelPoint.x = p.x; labelPoint.y = p.y; }
     if (it.style === "shower" || it.style === "bathtub") { const p = pointOn(frame, it.offset + it.width / 2, it.depth * (it.style === "shower" ? 0.76 : 0.5)); labelPoint.x = p.x; labelPoint.y = p.y; }
     if (it.style === "ready_vanity") { const p = pointOn(frame, it.offset + it.width / 2, it.depth - 1.6); labelPoint.x = p.x; labelPoint.y = p.y; }
@@ -251,12 +260,12 @@ export function PlanView({ design, catalog, selectedId, selectedIds, problemIds,
           points={pointsAttr(quad)}
           fill={mono ? (hidden ? "none" : "#FFFFFF") : paint.fill}
           fillOpacity={mono ? 1 : isUpper ? 0.55 : 1}
-          stroke={problem ? PROBLEM : it.style === "toilet" ? "none" : "#1A1D1F"}
+          stroke={problem ? PROBLEM : it.style === "toilet" || it.style === "sink" ? "none" : "#1A1D1F"}
           strokeWidth={problem ? 0.7 : mono ? (hidden ? 0.3 : 0.45) : 0.35}
           strokeDasharray={mono ? (hidden ? `${fs * 0.5} ${fs * 0.3}` : undefined) : isUpper ? "1.6 1" : undefined}
         />
-        <FixturePlan design={design} item={it} frame={frame} />
-        {!isUpper && !mono && it.style !== "toilet" && !(it.style === "shower") && <line x1={f0.x} y1={f0.y} x2={f1.x} y2={f1.y} stroke="#1A1D1F" strokeWidth={0.8} />}
+        {it.tint && !mono ? <g className="tinted" style={{ "--tint": it.tint } as CSSProperties}><FixturePlan design={design} item={it} frame={frame} /></g> : <FixturePlan design={design} item={it} frame={frame} />}
+        {!isUpper && !mono && it.style !== "toilet" && it.style !== "sink" && it.style !== "shower" && <line x1={f0.x} y1={f0.y} x2={f1.x} y2={f1.y} stroke="#1A1D1F" strokeWidth={0.8} />}
         {selected && <polygon points={pointsAttr(runQuad(frame, it.offset - 0.6, it.offset + it.width + 0.6, -0.6, it.depth + 0.6))} fill="none" stroke={SELECT} strokeWidth={1.1} />}
         {part === "all" ? text : null}
       </g>
@@ -288,7 +297,7 @@ export function PlanView({ design, catalog, selectedId, selectedIds, problemIds,
   if (print) {
     const r = print.scale * 0.3125;
     for (const m of marks ?? []) {
-      const w = shape.walls.find((x) => x.id === m.wallId);
+      const w = frames.get(m.wallId);
       if (!w) continue;
       // how far into the room things reach at a spot: cabinets, open appliance doors, a door swing
       const reachAt = (s: number) => {
@@ -297,8 +306,8 @@ export function PlanView({ design, catalog, selectedId, selectedIds, problemIds,
           if (i.run !== w.id || hangs(i) || i.offset > s + r * 1.2 || i.offset + i.width < s - r * 1.2) continue;
           d = Math.max(d, i.depth + (doorReach(i)?.reach ?? 0));
         }
-        for (const op of liveOpenings(design)) {
-          if (op.wall === w.id && op.type === "door" && op.offset < s + r * 1.2 && op.offset + op.width > s - r * 1.2) d = Math.max(d, op.width);
+        for (const op of openingsOn(design, w.id)) {
+          if (op.type === "door" && op.offset < s + r * 1.2 && op.offset + op.width > s - r * 1.2) d = Math.max(d, op.width);
         }
         return d;
       };
@@ -325,6 +334,7 @@ export function PlanView({ design, catalog, selectedId, selectedIds, problemIds,
   return (
     <svg
       className={className}
+      overflow={print && notes?.length ? "visible" : undefined}
       viewBox={`${frameBox.x} ${frameBox.y} ${frameBox.width} ${frameBox.height}`}
       xmlns="http://www.w3.org/2000/svg"
       fontFamily="'Source Sans 3', Helvetica, Arial, sans-serif"
@@ -348,8 +358,14 @@ export function PlanView({ design, catalog, selectedId, selectedIds, problemIds,
           <path d="M 12 0 L 0 0 0 12" fill="none" stroke="#E4E2DC" strokeWidth={0.2} />
         </pattern>
       </defs>
-      <polygon points={floor} fill="#FFFFFF" />
-      {mono ? null : <polygon points={floor} fill="url(#floorgrid)" />}
+      <polygon points={floor} fill={(!mono && uses?.floor?.hex) || "#FFFFFF"} />
+      {mono || uses?.floor?.size ? null : <polygon points={floor} fill="url(#floorgrid)" />}
+      {!mono && uses?.floor?.size && (
+        <>
+          <defs><clipPath id="floor-clip"><polygon points={floor} /></clipPath></defs>
+          <FloorPattern design={design} size={uses.floor.size} clipId="floor-clip" kind={["wood", "vinyl", "laminate"].includes(uses.floor.material) ? "plank" : "grid"} />
+        </>
+      )}
       {finish?.data.uses.floor?.size && (
         <>
           <defs><clipPath id="finish-floor-clip"><polygon points={floor} /></clipPath></defs>
@@ -384,9 +400,24 @@ export function PlanView({ design, catalog, selectedId, selectedIds, problemIds,
         );
       })}
 
+      {(design.partitions ?? []).map((p) => {
+        const band = pointsAttr(partitionQuad(design, p));
+        const on = isSelected(p.id);
+        const outline = print && (mep || finish || demo);
+        const fill = outline ? (demo && p.status === "new" ? "url(#newwall)" : "#FFFFFF") : on ? "#5A4A1E" : "#33363A";
+        return (
+          <polygon key={p.id} points={band} fill={fill} stroke={outline ? "#000000" : fill} strokeWidth={outline ? 0.45 : 0.15}
+            onPointerDown={down({ kind: "partition", id: p.id })} style={{ cursor: onTargetDown ? "move" : undefined }} />
+        );
+      })}
+      {!mono && uses?.walls?.hex && [...frames.values()].filter((f) => f.kind === "wall" && !f.open).map((f) => (
+        <polygon key={`paint-${f.id}`} points={pointsAttr(runQuad(f, 0, f.length, -1.6, 0))} fill={uses.walls!.hex} stroke="#33363A" strokeWidth={0.2} style={{ pointerEvents: "none" }} />
+      ))}
+
       {design.openings.map((op) => {
         const frame = frames.get(op.wall);
         if (!frame) return null;
+        const t = frame.thickness ?? design.room.wallThickness;
         const selected = isSelected(op.id);
         const problem = problemIds?.has(op.id);
         const hit = pointsAttr(runQuad(frame, op.offset, op.offset + op.width, -t, Math.min(op.width, 12)));
@@ -564,7 +595,7 @@ export function PlanView({ design, catalog, selectedId, selectedIds, problemIds,
             <polygon key={`ctr-${i}`} points={pointsAttr(q)} fill="#FFFFFF" stroke="#000000" strokeWidth={0.4} />
           ))}
         </g>
-      ) : mep ? (
+      ) : mep && (print || !onTargetDown) ? (
         <g opacity={print ? 1 : 0.4} style={{ pointerEvents: "none" }}>
           {/* cabinets, counters and appliances kept light, so the symbols read first */}
           {counterOutlines(design, frames).map((q, i) => (
@@ -629,9 +660,34 @@ export function PlanView({ design, catalog, selectedId, selectedIds, problemIds,
         );
       })}
 
+      {(design.partitions ?? []).map((p) => {
+        // how long it is and where its openings are, and the clear floor on each side of it
+        const on = isSelected(p.id);
+        if (print ? !!(mep || finish || counter || soffit) : !on) return null;
+        const faces = [frames.get(`${p.id}:a`)!, frames.get(`${p.id}:b`)!];
+        const f = faces[0];
+        const stops = [0, ...design.openings.filter((o) => o.wall === `${p.id}:a` || o.wall === `${p.id}:b`).flatMap((o) => (o.wall === f.id ? [o.offset, o.offset + o.width] : [f.length - o.offset - o.width, f.length - o.offset])).sort((a, b) => a - b), f.length];
+        // where the line across the floor runs clear of the pieces, when there is such a place
+        const quads = design.items.flatMap((i) => { const on = frames.get(i.run); return on ? [itemQuad(i, on)] : []; });
+        const spotOn = (g: RunFrame) => [0.2, 0.35, 0.5, 0.65, 0.8, 0.1, 0.9].map((k) => g.length * k).find((at) => {
+          const across = clearAcross(design, g, at) ?? 0;
+          return [-4, 0, 4].every((off) => Array.from({ length: 24 }, (_, k) => pointOn(g, at + off, (across * (k + 0.5)) / 24)).every((q) => !quads.some((x) => insideQuad(q, x))));
+        }) ?? g.length * 0.2;
+        return (
+          <g key={`dim-${p.id}`} style={{ pointerEvents: "none" }}>
+            <DimChain origin={f.origin} u={f.u} o={f.n} d={fs * 1.3} stops={stops} fs={fs * 0.8} from={0} />
+            {faces.map((g) => {
+              const at = spotOn(g);
+              const across = clearAcross(design, g, at);
+              return across ? <DimAligned key={g.id} p0={pointOn(g, at, 0)} p1={pointOn(g, at, across)} o={g.u} d={0} fs={fs * 0.8} /> : null;
+            })}
+          </g>
+        );
+      })}
+
       {mep && <MepLayer design={design} items={mep.items} selectedId={mep.selectedId} onDown={mep.onDown} fs={fs} />}
 
-      {turnRun && !mep && <TurnHandle design={design} run={turnRun} fs={fs} onDown={down({ kind: "turn", id: turnRun.id })} live={!!onTargetDown} />}
+      {turnRun && !(mep && print) && <TurnHandle design={design} run={turnRun} fs={fs} onDown={down({ kind: "turn", id: turnRun.id })} live={!!onTargetDown} />}
 
       {shape.walls.map((w) => {
         const mid = pointOn(w, w.length / 2, -(t + fs * 3.6));
@@ -823,7 +879,7 @@ export function PlanView({ design, catalog, selectedId, selectedIds, problemIds,
       {print && marks?.map((m) => {
         if (!markerCenter(m.wallId)) return null;
         // Elevation marker: a 5/8" circle with a filled arrow pointing at the wall it looks at, numbered from the north wall clockwise.
-        const w = shape.walls.find((x) => x.id === m.wallId);
+        const w = frames.get(m.wallId);
         if (!w) return null;
         const r = print.scale * 0.3125;
         const c = markerCenter(w.id)!;
@@ -917,6 +973,10 @@ export function PlanView({ design, catalog, selectedId, selectedIds, problemIds,
           </g>
         );
       })()}
+      {!print && onTargetDown && (design.partitions ?? []).filter((p) => isSelected(p.id)).flatMap((p) => [["end0", p.x0, p.y0], ["end1", p.x1, p.y1]].map(([kind, x, y]) => (
+        <circle key={`${p.id}-${kind}`} cx={x as number} cy={y as number} r={fs * 0.75} fill="#FFFFFF" stroke={SELECT} strokeWidth={0.8} onPointerDown={down({ kind: kind as "end0" | "end1", id: p.id })} style={{ cursor: "crosshair" }} />
+      )))}
+      {!!notes?.length && <NotesLayer notes={notes} fs={fs} isSelected={isSelected} down={onTargetDown ? down : undefined} />}
       {box && (
         <rect
           x={Math.min(box.x0, box.x1)}
@@ -931,6 +991,7 @@ export function PlanView({ design, catalog, selectedId, selectedIds, problemIds,
           style={{ pointerEvents: "none" }}
         />
       )}
+      {overlay}
     </svg>
   );
 }

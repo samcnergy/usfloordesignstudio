@@ -11,7 +11,7 @@
 //   CEC 210.52(D) a GFCI outlet within 36" of each sink
 
 import { vanitySpec } from "./ready-vanities";
-import { allFrames, insideRoom, itemQuad, pointOn, quadsOverlap, roomShape, runQuad, type Problem, type RunFrame, type Vec } from "./geometry";
+import { allFrames, insideRoom, itemQuad, onOpenFloor, partitionQuad, pointOn, quadsOverlap, roomShape, runFrame, runQuad, sinkHost, type Problem, type RunFrame, type Vec } from "./geometry";
 import type { DesignData, PlacedItem, RoomType, ShowerSpec } from "./types";
 import { liveOpenings } from "./types";
 import { fmtIn } from "./units";
@@ -42,7 +42,7 @@ export const showersIn = (d: DesignData) => d.items.filter(hasShower);
 
 /** The middle of the sink in a sink cabinet or a sink vanity, from the left end of its wall; null for anything else. */
 export function sinkCenter(it: PlacedItem): number | null {
-  if (it.style === "sink_base" || it.style === "pedestal_sink") return it.offset + it.width / 2;
+  if (it.style === "sink_base" || it.style === "pedestal_sink" || it.style === "sink") return it.offset + it.width / 2;
   if (it.style !== "vanity_combo") return null;
   if ((it.drawers || 3) >= 4) return it.offset + it.width / 2;
   // one bank of drawers: the sink is over the doors
@@ -74,12 +74,22 @@ export function showerSides(design: DesignData, it: PlacedItem): { left: SideKin
   const walls = roomShape(design.room).walls;
   const i = walls.findIndex((w) => w.id === it.run);
   const sp = showerOf(it);
-  if (i < 0) return { left: sp.left, right: sp.right };
+  const f = runFrame(design, it.run);
+  // an inner wall at that end, or (away from the room's own walls) the edge of the room
+  const against = (s: number) => {
+    if (!f) return false;
+    const p = pointOn(f, s, it.depth / 2);
+    const q = [[-0.1, -0.1], [0.1, -0.1], [0.1, 0.1], [-0.1, 0.1]].map(([x, y]) => ({ x: p.x + x, y: p.y + y }));
+    return (i < 0 && !insideRoom(design.room, p)) || (design.partitions ?? []).some((w) => `${w.id}:a` !== it.run && `${w.id}:b` !== it.run && quadsOverlap(q, partitionQuad(design, w)));
+  };
+  const l = against(it.offset - 1);
+  const r = against(it.offset + it.width + 1);
+  if (i < 0) return { left: l ? "room" : sp.left, right: r ? "room" : sp.right };
   const prev = walls[(i + walls.length - 1) % walls.length];
   const next = walls[(i + 1) % walls.length];
   return {
-    left: it.offset < 1 && !prev.open ? "room" : sp.left,
-    right: it.offset + it.width > walls[i].length - 1 && !next.open ? "room" : sp.right,
+    left: l || (it.offset < 1 && !prev.open) ? "room" : sp.left,
+    right: r || (it.offset + it.width > walls[i].length - 1 && !next.open) ? "room" : sp.right,
   };
 }
 
@@ -167,12 +177,12 @@ export function toiletRoom(design: DesignData, it: PlacedItem): number {
   const others = design.items.filter((o) => o.id !== it.id && o.mountHeight < 12).map((o) => ({ o, g: allFrames(design).find((x) => x.id === o.run) })).filter((x) => x.g).map(({ o, g }) => itemQuad(o, g!));
   for (let r = TOILET_SIDE; r < 24; r += 1) {
     const q = runQuad(f, c - r - 1 + 0.05, c + r + 1 - 0.05, 0.1, it.depth);
-    if (!q.every((p) => insideRoom(design.room, p)) || others.some((o) => quadsOverlap(q, o))) return r;
+    if (!onOpenFloor(design, q) || others.some((o) => quadsOverlap(q, o))) return r;
   }
   return 24;
 }
 
-const LABEL: Partial<Record<PlacedItem["style"], string>> = { toilet: "toilet", bathtub: "tub", shower: "shower", pedestal_sink: "sink", ready_vanity: "vanity" };
+const LABEL: Partial<Record<PlacedItem["style"], string>> = { toilet: "toilet", bathtub: "tub", shower: "shower", pedestal_sink: "sink", sink: "sink", ready_vanity: "vanity" };
 const nameOf = (it: PlacedItem) => LABEL[it.style] ?? it.code;
 
 /** A quarter circle, as points: a door swinging open. */
@@ -190,9 +200,9 @@ export function bathProblems(design: DesignData): Problem[] {
   const out: Problem[] = [];
   const bath = isBath(design);
   const frames = new Map<string, RunFrame>(allFrames(design).map((f) => [f.id, f]));
-  const floor = design.items.filter((i) => (i.mountHeight < 12 || i.style === "ready_vanity") && frames.has(i.run) && i.style !== "mirror");
+  const floor = design.items.filter((i) => (i.mountHeight < 12 || i.style === "ready_vanity" || (i.style === "sink" && !sinkHost(design, i))) && frames.has(i.run) && i.style !== "mirror");
   const quad = new Map(floor.map((i) => [i.id, itemQuad(i, frames.get(i.run)!)]));
-  const inRoom = (q: Vec[]) => q.every((p) => insideRoom(design.room, p));
+  const inRoom = (q: Vec[]) => onOpenFloor(design, q);
   const hits = (q: Vec[], skip: string) => floor.find((o) => o.id !== skip && quadsOverlap(q, quad.get(o.id)!));
 
   for (const it of floor) {

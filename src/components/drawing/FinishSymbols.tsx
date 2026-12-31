@@ -6,7 +6,7 @@
 // backsplash; and the floor pattern in a light line.
 
 import { backsplashAreas, type FinishData, type FinishUse } from "@/lib/finishes";
-import { pointOn, roomShape, type Vec } from "@/lib/geometry";
+import { pointOn, roomShape, solidWalls, type Vec } from "@/lib/geometry";
 import type { DesignData } from "@/lib/types";
 
 const INK = "#000000";
@@ -53,7 +53,7 @@ export function FinishCross({ design, at, b, keys, uses }: { design: DesignData;
 
 /** Backsplash tags: a box in front of each counter, with a leader ending in a dot at the wall. */
 export function BacksplashTags({ design, b, keyText, counterThick }: { design: DesignData; b: number; keyText: string; counterThick: number }) {
-  const walls = roomShape(design.room).walls;
+  const walls = solidWalls(design);
   return (
     <g>
       {backsplashAreas(design, counterThick).filter((a) => a.s1 - a.s0 >= b * 2).map((a, i) => {

@@ -17,7 +17,7 @@
 import type { ReactNode } from "react";
 import type { Catalog, DesignData, PlacedItem } from "@/lib/types";
 import { liveOpenings } from "@/lib/types";
-import { isWall, pointOn, roomShape, runFrame, type RunFrame, type Vec } from "@/lib/geometry";
+import { openingsOn, partitionFaces, pointOn, roomShape, runFrame, sinkHost, type RunFrame, type Vec } from "@/lib/geometry";
 import { atTop, cabinetTop } from "@/lib/place";
 import { CabinetFront } from "./CabinetFront";
 import { BASE_TOP, OpeningFront, counterRuns, mergeSpans } from "./ElevationView";
@@ -104,7 +104,7 @@ function fixtureSolids(design: DesignData, it: PlacedItem, frame: RunFrame, colo
   const s1 = it.offset + it.width;
   const c = (s0 + s1) / 2;
   const D = it.depth;
-  const white = color ? "#F6F6F4" : "#FFFFFF";
+  const white = color ? (it.tint ?? "#F6F6F4") : "#FFFFFF";
   const out: Solid[] = [];
   const put = (key: string, faces: Face[]) => out.push({ key: `${key}-${it.id}`, axes, faces });
   const at = (plane: Plane, node: ReactNode, x: number) => ({ plane, node: <g transform={`translate(${x} 0)`}>{node}</g> });
@@ -114,6 +114,13 @@ function fixtureSolids(design: DesignData, it: PlacedItem, frame: RunFrame, colo
     put("tank", boxFaces(frame, c - 9, c + 9, 0.5, 8, 16, it.height, white));
     put("foot", boxFaces(frame, c - 4.5, c + 4.5, 2, D - 6, 0, 10, white));
     put("bowl", prism(frame, oval(c, 8.5 + bowl, 7.5, bowl), 10, 16.5, white, 0.7));
+    return out;
+  }
+  if (it.style === "sink") {
+    const top = it.mountHeight + it.height + (sinkHost(design, it) ? 1.6 : 0);
+    const f = boxFaces(frame, s0, s1, 0, D, sinkHost(design, it) ? top - 0.3 : it.mountHeight, top, white);
+    f[4].detail = { plane: topPlane(frame, top), node: <BasinTop x={c} depth={D} w={0.3} /> };
+    out.push({ key: `sink-${it.id}`, axes, faces: f, after: [[flat(pointOn(frame, c, 2), top), flat(pointOn(frame, c, 2), top + 6), flat(pointOn(frame, c, 7), top + 6), flat(pointOn(frame, c, 7), top + 5)]] });
     return out;
   }
   if (it.style === "pedestal_sink") {
@@ -161,7 +168,7 @@ function fixtureSolids(design: DesignData, it: PlacedItem, frame: RunFrame, colo
   // the tiled walls, a skin over the room's own walls, or the wall built for the shower
   const sides = showerSides(design, it);
   const base = it.style === "bathtub" ? it.height : 0;
-  const tile = color ? "#F1EFEA" : "#FFFFFF";
+  const tile = color ? (design.finishes?.uses.shower_walls?.hex ?? "#F1EFEA") : "#FFFFFF";
   const wallArt = (wall: "back" | "left" | "right") => <ShowerWallArt design={design} item={it} wall={wall} Y={(z) => -z} fill={tile} />;
   for (const w of tiledWalls(design, it)) {
     if (w.wall === "back") {
@@ -275,6 +282,30 @@ function solids(design: DesignData, catalog: Catalog, look: Camera3D["look"], fa
     walls.push({ key: `wall-${w.id}`, axes: [w.u, w.n], faces: f });
   }
 
+  // the floor and the walls in the colors picked for them
+  const uses = color ? design.finishes?.uses : undefined;
+  if (uses?.floor?.hex) walls.unshift({ key: "floor", axes: [], faces: [{ pts: shape.inner.map((p) => flat(p)), fill: uses.floor.hex, out: { x: 0, y: 0, z: 1 } }] });
+  const wallHex = uses?.walls?.hex ?? (color ? "#FBFAF7" : "#FFFFFF");
+  for (const s of walls) if (s.key.startsWith("wall-")) s.faces[0].fill = wallHex;
+
+  // Walls inside the room: solid from both sides, open at their doors and windows.
+  for (const p of design.partitions ?? []) {
+    const [a] = partitionFaces(design, p);
+    const t = p.thickness;
+    const put = (key: string, s0: number, s1: number, z0: number, z1: number) => {
+      if (s1 - s0 > 0.05 && z1 - z0 > 0.05) parts.push({ key: `in-${p.id}-${key}`, axes: [a.u, a.n], faces: boxFaces(a, s0, s1, -t, 0, z0, z1, wallHex) });
+    };
+    let s = 0;
+    openingsOn(design, a.id).sort((x, y) => x.offset - y.offset).forEach((op, i) => {
+      put(`w${i}`, s, op.offset, 0, room.ceiling);
+      const sill = op.type === "window" ? op.sill : 0;
+      put(`s${i}`, op.offset, op.offset + op.width, 0, sill);
+      put(`h${i}`, op.offset, op.offset + op.width, sill + op.height, room.ceiling);
+      s = Math.max(s, op.offset + op.width);
+    });
+    put("end", s, a.length, 0, room.ceiling);
+  }
+
   const runIds = new Set(design.items.map((i) => i.run));
   for (const run of runIds) {
     const frame = runFrame(design, run);
@@ -355,7 +386,7 @@ function solids(design: DesignData, catalog: Catalog, look: Camera3D["look"], fa
 
     // Crown molding on the wall cabinets that run to the top.
     const crown = Math.max(0, design.crown ?? 0);
-    if (crown > 0 && isWall(design.room, run)) {
+    if (crown > 0 && frame.kind === "wall") {
       const ct = cabinetTop(design);
       const crowned = items.filter((i) => atTop(design, i, ct));
       const fill = color && crowned[0] ? finishPaint(catalog, design, crowned[0]).color : "#FFFFFF";

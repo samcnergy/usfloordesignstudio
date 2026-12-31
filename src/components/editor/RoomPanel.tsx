@@ -85,6 +85,7 @@ export function RoomPanel({
   onSelectWall,
   onDraw,
   drawing,
+  only,
 }: {
   design: DesignData;
   apply: (fn: (d: DesignData) => DesignData) => void;
@@ -93,6 +94,8 @@ export function RoomPanel({
   onSelectWall: (id: string) => void;
   onDraw: () => void;
   drawing: boolean;
+  /** Just this wall, for the right panel. */
+  only?: string;
 }) {
   const room = design.room;
   const shape = roomShape(room);
@@ -105,6 +108,12 @@ export function RoomPanel({
     return { ...r, walls: r.walls.map((w, i) => ({ ...w, length: Math.round(g[i].length * 8) / 8, corner: g[i].corner })) };
   };
   const setWall = (id: string, patch: Partial<Wall>) => setRoom((r) => ({ ...r, walls: r.walls.map((w) => (w.id === id ? { ...w, ...patch } : w)) }));
+
+  // a plain rectangle stays one: the wall across takes the same length
+  const g4 = shape.walls;
+  const rectangle = N === 4 && g4.every((g, i) => Math.abs(g.corner - 90) < 0.01 && Math.abs(g.length - g4[(i + 2) % 4].length) < 0.01);
+  const setLength = (index: number, length: number) =>
+    setRoom((r) => ({ ...r, walls: r.walls.map((w, i) => (i === index || (rectangle && i === (index + 2) % 4) ? { ...w, length } : w)) }));
 
   const used = (id: string) => design.items.filter((i) => i.run === id).length + design.openings.filter((o) => o.wall === id).length;
 
@@ -172,14 +181,14 @@ export function RoomPanel({
 
   return (
     <div className="stack">
-      <div className="grid2">
+      {!only && <><div className="grid2">
         <LengthInput id="room-h" label="Ceiling height" value={room.ceiling} min={72} max={240} onChange={(v) => setRoom((r) => ({ ...r, ceiling: v }))} />
         <LengthInput id="room-t" label="Wall thickness" value={room.wallThickness} min={2} max={16} onChange={(v) => setRoom((r) => ({ ...r, wallThickness: v }))} />
       </div>
 
       <h3 className="cat-title">Walls</h3>
       <button className="btn btn-primary" onClick={onDraw} disabled={drawing}>
-        {drawing ? "Drawing in the top view" : "Draw walls with the mouse"}
+        {drawing ? "Drawing in the top view" : "Draw the room with the pencil"}
       </button>
       <div className="chips">
         <span className="field-label">Start from</span>
@@ -191,19 +200,22 @@ export function RoomPanel({
         </button>
       </div>
 
+      </>}
+
       {shape.issue && <p className="room-issue">{shape.issue}</p>}
 
       <ol className="wall-list">
         {shape.walls.map((g, i) => {
           const w = room.walls[i];
-          const on = selectedRun === w.id;
+          if (only && w.id !== only) return null;
+          const on = !only && selectedRun === w.id;
           return (
             <li key={w.id} className={`wall-row ${on ? "wall-row-on" : ""}`}>
               <button className={`wall-badge ${w.open ? "wall-badge-open" : ""}`} onClick={() => onSelectWall(w.id)} title={`Select Wall ${g.letter}`}>
                 {g.letter}
               </button>
               <div className="wall-fields">
-                {g.computed.length ? (
+                {g.computed.length && !rectangle ? (
                   <div className="field">
                     <span className="field-label">Length</span>
                     <div className="wall-computed tabular">
@@ -211,7 +223,7 @@ export function RoomPanel({
                     </div>
                   </div>
                 ) : (
-                  <LengthInput id={`wall-len-${w.id}`} label="Length" value={w.length} min={1} max={1200} onChange={(v) => setWall(w.id, { length: v })} />
+                  <LengthInput id={`wall-len-${w.id}`} label="Length" value={rectangle ? g.length : w.length} min={1} max={1200} onChange={(v) => setLength(i, v)} />
                 )}
                 <div className="field">
                   <span className="field-label">Corner at end (to Wall {wallLetter((i + 1) % N)})</span>

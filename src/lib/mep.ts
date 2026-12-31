@@ -10,7 +10,7 @@
 // and the floor, pendants over the island, under-cabinet lights, and the
 // switches by the entry door. Everything can be moved, added or deleted after.
 
-import { islandRect, roomShape, runFrame, pointOn, insideRoom, type Vec } from "./geometry";
+import { islandRect, nearestWall, solidWalls, roomShape, runFrame, pointOn, insideRoom, type Vec } from "./geometry";
 import { BASE_TOP, COUNTER_STYLES } from "./plan";
 import type { DesignData, PlacedItem } from "./types";
 import { liveOpenings } from "./types";
@@ -454,6 +454,12 @@ function layoutBathMep(design: DesignData, makeId: () => string): { mep: MepData
         else if (sp.plumbing === "left" && it.offset < 1 && !shape.walls[(i + n - 1) % n].open) on = { wall: shape.walls[(i + n - 1) % n].id, s: shape.walls[(i + n - 1) % n].length - it.depth / 2 };
         else if (sp.plumbing === "right" && it.offset + it.width > shape.walls[i].length - 1 && !shape.walls[(i + 1) % n].open) on = { wall: shape.walls[(i + 1) % n].id, s: it.depth / 2 };
       }
+      if (!on) {
+        // the plumbing wall can also be an inner wall
+        const end = sp.plumbing === "back" ? at(c, 0) : at(sp.plumbing === "left" ? it.offset : it.offset + it.width, it.depth / 2);
+        const w = nearestWall(design, end, 1.5);
+        if (w && (sp.plumbing !== "back" || w.frame.id === it.run)) on = { wall: w.frame.id, s: w.s };
+      }
       if (on) {
         add({ kind: "shower_valve", tag: "SH", aff: `${sp.valveHeight}" AFF`, wall: on.wall, offset: on.s - 9 });
         add({ kind: "shower_head", tag: "SH", aff: `${sp.headHeight}" AFF${sp.handShower ? ", with a hand shower" : ""}`, wall: on.wall, offset: on.s + 9 });
@@ -509,7 +515,8 @@ export function newMepItem(design: DesignData, kind: MepKind, wall: string | nul
   const shape = roomShape(design.room);
   const B = shape.bounds;
   const center = { x: (B.x0 + B.x1) / 2, y: (B.y0 + B.y1) / 2 };
-  const w = shape.walls.find((x) => x.id === wall && !x.open) ?? shape.walls.find((x) => !x.open);
+  const solid = solidWalls(design);
+  const w = solid.find((x) => x.id === wall) ?? solid[0];
   const tag = kind === "duplex" ? "" : kind === "recessed" ? "R1" : kind === "pendant" ? "P1" : kind === "ceiling_light" ? "C1" : kind === "sconce" ? "S1" : kind === "undercabinet" ? "U1" : "";
   const aff = kind === "switch" || kind === "thermostat" ? `48" AFF` : info.mount === "ceiling" ? "Ceiling" : info.mount === "floor" ? "Floor" : "";
   if (info.mount === "wall" && w) {
@@ -524,7 +531,7 @@ export function newMepItem(design: DesignData, kind: MepKind, wall: string | nul
 /** The other half of a 3-way pair: a second switch for the same lights, on another wall when there is one. Both are marked 3-way. */
 export function addThreeWay(design: DesignData, sw: MepItem, makeId: () => string): { mep: MepData; id: string } {
   const mep = mepOf(design);
-  const walls = roomShape(design.room).walls.filter((w) => !w.open);
+  const walls = solidWalls(design);
   const door = liveOpenings(design).find((o) => o.type === "door" && o.wall !== sw.wall);
   const wall = walls.find((w) => w.id === door?.wall) ?? walls.find((w) => w.id !== sw.wall) ?? walls[0];
   const id = makeId();
@@ -536,15 +543,6 @@ export function addThreeWay(design: DesignData, sw: MepItem, makeId: () => strin
 /** Moves a piece: wall pieces slide along (and can change to) the nearest wall; the rest move freely. */
 export function moveMep(design: DesignData, m: MepItem, to: Vec): MepItem {
   if (MEP_KINDS[m.kind].mount !== "wall") return { ...m, x: to.x, y: to.y };
-  let best: { wall: string; s: number; d: number } | null = null;
-  for (const w of roomShape(design.room).walls) {
-    if (w.open) continue;
-    const dx = to.x - w.origin.x;
-    const dy = to.y - w.origin.y;
-    const s = Math.max(1, Math.min(w.length - 1, dx * w.u.x + dy * w.u.y));
-    const p = pointOn(w, s, 0);
-    const d = Math.hypot(p.x - to.x, p.y - to.y);
-    if (!best || d < best.d) best = { wall: w.id, s, d };
-  }
-  return best ? { ...m, wall: best.wall, offset: Math.round(best.s * 2) / 2 } : m;
+  const w = nearestWall(design, to);
+  return w ? { ...m, wall: w.frame.id, offset: Math.round(Math.max(1, Math.min(w.frame.length - 1, w.s)) * 2) / 2 } : m;
 }

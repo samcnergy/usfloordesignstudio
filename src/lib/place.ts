@@ -6,7 +6,7 @@
 // angle. Brought back against a wall it joins that wall again and the floor run
 // it came from goes away.
 
-import { angleGap, angleOf, firstFreeOffset, insideRoom, itemPlacement, roomCenter, roomShape, runFrame, runPivot, verticalSpan, wrapAngle, type Vec } from "./geometry";
+import { angleGap, angleOf, firstFreeOffset, insideRoom, itemPlacement, roomCenter, runFrame, sinkHost, solidWalls, runPivot, verticalSpan, wrapAngle, type Vec } from "./geometry";
 import type { DesignData, Island, PlacedItem } from "./types";
 import { snap } from "./units";
 
@@ -72,7 +72,7 @@ export function itemRun(design: DesignData, item: PlacedItem): Island | null {
 /** True when the piece is the only one on its floor run, so moving it moves nothing else. */
 export function standsAlone(design: DesignData, item: PlacedItem): boolean {
   const run = itemRun(design, item);
-  return !!run && design.items.filter((i) => i.run === run.id).length === 1;
+  return !!run && !design.items.some((i) => i.run === run.id && i.id !== item.id && !(i.style === "sink" && sinkHost(design, i)?.id === item.id));
 }
 
 function floorRunName(design: DesignData): string {
@@ -132,8 +132,7 @@ export function floorSpotFor(design: DesignData, item: PlacedItem): Spot {
 /** The wall a piece standing at this spot should join, if it is close to one and square with it. */
 export function wallToJoin(design: DesignData, at: Spot, width: number): { wall: string; offset: number } | null {
   let best: { wall: string; offset: number; score: number } | null = null;
-  for (const w of roomShape(design.room).walls) {
-    if (w.open) continue;
+  for (const w of solidWalls(design)) {
     const off = angleGap(at.angle, angleOf(w.u));
     if (Math.abs(off) > JOIN_ANGLE) continue;
     const vx = at.x - w.origin.x;
@@ -179,7 +178,7 @@ export function turnRun(design: DesignData, runId: string, angle: number): Desig
   const run = design.islands.find((i) => i.id === runId);
   if (!run) return design;
   const pivot = runPivot(design, run);
-  const turned: Island = { ...run, rotation: wrapAngle(angle) };
+  const turned: Island = { ...run, rotation: wrapAngle(angle), turned: true };
   const after = runPivot(design, turned);
   const moved: Island = { ...turned, x: snap(run.x + pivot.x - after.x, 0.25), y: snap(run.y + pivot.y - after.y, 0.25) };
   return { ...design, islands: design.islands.map((i) => (i.id === runId ? moved : i)) };

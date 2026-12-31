@@ -43,8 +43,8 @@ function lineName(catalog: Catalog, line: ProductLine | undefined): string {
 
 /** The line to fill from: the design's, else the first line that has plain base cabinets. */
 export function fillLine(catalog: Catalog, design: DesignData): string | null {
-  if (design.lineId && catalog.products.some((p) => p.line_id === design.lineId && p.style === "base")) return design.lineId;
-  return catalog.lines.find((l) => catalog.products.some((p) => p.line_id === l.id && p.style === "base" && p.active !== false))?.id ?? null;
+  if (design.lineId && catalog.products.some((p) => p.line_id === design.lineId && p.style === "base" && p.category === "base")) return design.lineId;
+  return catalog.lines.find((l) => catalog.products.some((p) => p.line_id === l.id && p.style === "base" && p.category === "base" && p.active !== false))?.id ?? null;
 }
 
 interface Row {

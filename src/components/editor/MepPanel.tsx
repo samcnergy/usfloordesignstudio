@@ -8,13 +8,13 @@
 
 import { useState } from "react";
 import { MepLegendGlyph } from "@/components/drawing/MepSymbols";
-import { MEP_KINDS, TAG_MEANING, addThreeWay, layoutMep, mepKey, mepOf, newMepItem, type MepData, type MepItem, type MepKind, type MepSpec } from "@/lib/mep";
-import { roomShape } from "@/lib/geometry";
+import { MEP_KINDS, TAG_MEANING, addThreeWay, layoutMep, mepKey, mepOf, type MepData, type MepItem, type MepKind, type MepSpec } from "@/lib/mep";
+import { runLabel } from "@/lib/geometry";
 import type { DesignData } from "@/lib/types";
 import { isBath } from "@/lib/bath";
 
-type Preset = { kind: MepKind; tag?: string; name?: string };
-const PALETTE: { title: string; items: Preset[] }[] = [
+export type Preset = { kind: MepKind; tag?: string; name?: string };
+export const PALETTE: { title: string; items: Preset[] }[] = [
   { title: "Lights", items: [{ kind: "recessed" }, { kind: "sconce" }, { kind: "pendant" }, { kind: "ceiling_light" }, { kind: "undercabinet" }] },
   { title: "Switches", items: [{ kind: "switch", name: "Switch" }, { kind: "switch", tag: "3", name: "3-way switch" }, { kind: "switch", tag: "DM", name: "Dimmer switch" }] },
   { title: "Outlets and plugs", items: [
@@ -32,75 +32,29 @@ const uid = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? cry
 /** Lights, fans and switched outlets: what a switch can turn on. */
 const switchable = (m: MepItem) => (MEP_KINDS[m.kind].group === "lighting" && m.kind !== "switch") || m.kind === "vent_fan" || m.kind === "ceiling_fan" || m.kind === "duplex_switched";
 
-export type MepShow = "power" | "plumbing" | "all";
-export const mepShown = (m: Pick<MepItem, "kind">, show: MepShow) => show === "all" || (MEP_KINDS[m.kind].group === "plumbing") === (show === "plumbing");
+type Apply = (fn: (d: DesignData) => DesignData) => void;
+const choice = (on: boolean) => `chip ${on ? "chip-on" : ""}`;
 
-export function MepPanel({ show, setShow, design, apply, selectedId, setSelectedId, wall, flash }: {
-  show: MepShow;
-  setShow: (s: MepShow) => void;
-  design: DesignData;
-  apply: (fn: (d: DesignData) => DesignData) => void;
-  selectedId: string | null;
-  setSelectedId: (id: string | null) => void;
-  wall: string | null;
-  flash: (msg: string) => void;
-}) {
+/** Under the plugs and lights in the menu: the whole layout in one click, and the schedule details. */
+export function MepOptions({ design, apply }: { design: DesignData; apply: Apply }) {
   const mep = mepOf(design);
   const bath = isBath(design);
   const [notes, setNotes] = useState<string[]>([]);
   const setMep = (fn: (m: MepData) => MepData) => apply((d) => ({ ...d, mep: fn(mepOf(d)) }));
-  const selected = mep.items.find((m) => m.id === selectedId) ?? null;
-  const update = (patch: Partial<MepItem>) => selected && setMep((m) => ({ ...m, items: m.items.map((x) => (x.id === selected.id ? { ...x, ...patch } : x)) }));
-  const switches = mep.items.filter((m) => m.kind === "switch");
   const seen = new Map<string, MepItem>();
   for (const m of mep.items) if (!seen.has(mepKey(m))) seen.set(mepKey(m), m);
   const keys = [...seen.entries()];
   const [openKey, setOpenKey] = useState<string | null>(null);
-  const wallName = (id: string | null) => roomShape(design.room).walls.find((w) => w.id === id)?.label ?? "";
-
   const layout = () => {
     const r = layoutMep(design, uid);
     apply((d) => ({ ...d, mep: r.mep }));
     setNotes(r.notes);
-    setSelectedId(null);
   };
-
-  const addKind = ({ kind: k, tag }: Preset) => {
-    const made = newMepItem(design, k, wall, uid);
-    const it = tag ? { ...made, tag } : made;
-    setMep((m) => ({ ...m, items: [...m.items, it] }));
-    setSelectedId(it.id);
-    flash(MEP_KINDS[k].mount === "wall" ? `Added to ${wallName(it.wall)}. Drag it along the wall to place it.` : "Added in the middle of the room. Drag it into place.");
-  };
-
-  const remove = () => {
-    if (!selected) return;
-    setMep((m) => ({
-      ...m,
-      items: m.items.filter((x) => x.id !== selected.id).map((x) => (x.controls ? { ...x, controls: x.controls.filter((c) => c !== selected.id) } : x)),
-    }));
-    setSelectedId(null);
-  };
-
-  const setControl = (sw: string, light: string, on: boolean) => setMep((m) => ({
-    ...m,
-    items: m.items.map((x) => (x.id !== sw ? x : { ...x, controls: on ? [...new Set([...(x.controls ?? []), light])] : (x.controls ?? []).filter((c) => c !== light) })),
-  }));
 
   const setSpec = (key: string, patch: MepSpec) => setMep((m) => ({ ...m, specs: { ...m.specs, [key]: { ...(m.specs[key] ?? {}), ...patch } } }));
 
-  const choice = (on: boolean) => `chip ${on ? "chip-on" : ""}`;
-
   return (
-    <div className="panel-scroll stack">
-      <div className="field">
-        <span className="field-label">Show on the drawing</span>
-        <div className="chips">
-          {([["power", "Electrical & lights"], ["plumbing", "Plumbing"], ["all", "Both"]] as const).map(([v, label]) => (
-            <button key={v} className={choice(show === v)} onClick={() => { setShow(v); setSelectedId(null); }}>{label}</button>
-          ))}
-        </div>
-      </div>
+    <div className="stack">
       {!bath && <><div className="field">
         <span className="field-label">The range runs on</span>
         <div className="chips">
@@ -121,12 +75,61 @@ export function MepPanel({ show, setShow, design, apply, selectedId, setSelected
         </div>
       )}
 
-      {selected ? (
-        <div className="stack mep-selected">
-          <div className="mep-selected-head">
-            <MepLegendGlyph kind={selected.kind} tag={selected.tag} />
-            <b>{MEP_KINDS[selected.kind].name}</b>
-          </div>
+      {keys.length > 0 && (
+        <div className="field">
+          <span className="field-label">Schedule details</span>
+          {keys.map(([k, m]) => {
+            const sp = mep.specs[k] ?? {};
+            const open = openKey === k;
+            return (
+              <div key={k} className="mep-spec">
+                <button className="mep-spec-head" onClick={() => setOpenKey(open ? null : k)} aria-expanded={open}>
+                  <MepLegendGlyph kind={m.kind} tag={m.tag} />
+                  <span>{MEP_KINDS[m.kind].name}{m.tag ? ` ${m.tag}` : ""}</span>
+                  <span className="muted">{sp.manufacturer || sp.product ? "filled in" : "add details"}</span>
+                </button>
+                {open && (
+                  <div className="stack">
+                    {([
+                      ["description", "Description"], ["manufacturer", "Manufacturer (full name)"], ["product", "Product no."],
+                      ["finish", "Color / finish"], ...(MEP_KINDS[m.kind].schedule === "lighting" && m.kind !== "switch" ? [["kelvin", "Kelvin / CRI"]] : []),
+                      ["notes", "Notes"], ["suppliedBy", "Supplied by"], ["installedBy", "Installed by"],
+                    ] as [keyof MepSpec, string][]).map(([f, label]) => (
+                      <label key={f} className="field">
+                        <span className="field-label">{label}</span>
+                        <input className="input" value={sp[f] ?? ""} onChange={(e) => setSpec(k, { [f]: e.target.value })} />
+                      </label>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** The right panel for a plug, switch, light, fan or plumbing symbol. */
+export function MepInspector({ design, apply, item: selected, onSelect, flash, remove }: {
+  design: DesignData; apply: Apply; item: MepItem; onSelect: (id: string) => void; flash: (msg: string) => void; remove: () => void;
+}) {
+  const mep = mepOf(design);
+  const setMep = (fn: (m: MepData) => MepData) => apply((d) => ({ ...d, mep: fn(mepOf(d)) }));
+  const update = (patch: Partial<MepItem>) => setMep((m) => ({ ...m, items: m.items.map((x) => (x.id === selected.id ? { ...x, ...patch } : x)) }));
+  const switches = mep.items.filter((m) => m.kind === "switch");
+  const wallName = (id: string | null) => (id ? runLabel(design, id) : "");
+  const setControl = (sw: string, light: string, on: boolean) => setMep((m) => ({
+    ...m,
+    items: m.items.map((x) => (x.id !== sw ? x : { ...x, controls: on ? [...new Set([...(x.controls ?? []), light])] : (x.controls ?? []).filter((c) => c !== light) })),
+  }));
+  return (
+    <div className="inspector">
+      <div className="insp-head mep-selected-head">
+        <MepLegendGlyph kind={selected.kind} tag={selected.tag} />
+        <div className="insp-label">{MEP_KINDS[selected.kind].name}</div>
+      </div>
           {selected.wall && <span className="muted">On {wallName(selected.wall)}, {Math.round(selected.offset)}&quot; from its left end</span>}
           <label className="field">
             <span className="field-label">Type mark</span>
@@ -182,7 +185,7 @@ export function MepPanel({ show, setShow, design, apply, selectedId, setSelected
               <button className="btn btn-secondary" onClick={() => {
                 const r = addThreeWay(design, selected, uid);
                 apply((d) => ({ ...d, mep: r.mep }));
-                setSelectedId(r.id);
+                onSelect(r.id);
                 flash("Added the second switch for the same lights. Drag it where it goes.");
               }}>Add a second switch (3-way)</button>
             </>
@@ -194,62 +197,7 @@ export function MepPanel({ show, setShow, design, apply, selectedId, setSelected
               <button className={choice(!!selected.existing)} onClick={() => update({ existing: true })}>Existing, stays</button>
             </div>
           </div>
-          <div className="chips">
-            <button className="btn btn-secondary" onClick={remove}>Delete</button>
-            <button className="btn btn-secondary" onClick={() => setSelectedId(null)}>Done</button>
-          </div>
-        </div>
-      ) : null}
-
-      {PALETTE.filter((g) => g.items.some((k) => mepShown(k, show))).map((g) => (
-        <div key={g.title} className="field">
-          <span className="field-label">Add {g.title.toLowerCase()}</span>
-          <div className="mep-palette">
-            {g.items.map((k) => {
-              const name = k.name ?? MEP_KINDS[k.kind].name;
-              return (
-                <button key={name} className="mep-add" onClick={() => addKind(k)} title={`Add: ${name}`}>
-                  <MepLegendGlyph kind={k.kind} tag={k.tag ?? ""} />
-                  <span>{name}</span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      ))}
-
-      {keys.length > 0 && (
-        <div className="field">
-          <span className="field-label">Schedule details</span>
-          {keys.map(([k, m]) => {
-            const sp = mep.specs[k] ?? {};
-            const open = openKey === k;
-            return (
-              <div key={k} className="mep-spec">
-                <button className="mep-spec-head" onClick={() => setOpenKey(open ? null : k)} aria-expanded={open}>
-                  <MepLegendGlyph kind={m.kind} tag={m.tag} />
-                  <span>{MEP_KINDS[m.kind].name}{m.tag ? ` ${m.tag}` : ""}</span>
-                  <span className="muted">{sp.manufacturer || sp.product ? "filled in" : "add details"}</span>
-                </button>
-                {open && (
-                  <div className="stack">
-                    {([
-                      ["description", "Description"], ["manufacturer", "Manufacturer (full name)"], ["product", "Product no."],
-                      ["finish", "Color / finish"], ...(MEP_KINDS[m.kind].schedule === "lighting" && m.kind !== "switch" ? [["kelvin", "Kelvin / CRI"]] : []),
-                      ["notes", "Notes"], ["suppliedBy", "Supplied by"], ["installedBy", "Installed by"],
-                    ] as [keyof MepSpec, string][]).map(([f, label]) => (
-                      <label key={f} className="field">
-                        <span className="field-label">{label}</span>
-                        <input className="input" value={sp[f] ?? ""} onChange={(e) => setSpec(k, { [f]: e.target.value })} />
-                      </label>
-                    ))}
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      )}
+          <div className="insp-actions"><button className="btn btn-danger" onClick={remove}>Remove</button></div>
     </div>
   );
 }

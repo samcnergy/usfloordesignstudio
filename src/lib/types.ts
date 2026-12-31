@@ -38,6 +38,7 @@ export type Style =
   | "shower"
   | "pedestal_sink"
   | "ready_vanity"
+  | "sink"
   | "mirror";
 
 /** The styles a catalog product can have; the bathroom fixtures are built in. */
@@ -159,7 +160,39 @@ export interface Island {
   x: number; // left end of the island's back line, in room coordinates
   y: number;
   rotation: number; // degrees clockwise from pointing right in the top view
+  turned?: boolean; // turned by hand, so it keeps its angle next to a wall
   auto?: boolean; // made by dragging a piece off a wall; goes away when nothing is left on it
+}
+
+/**
+ * A wall inside the room, drawn with the pencil. It stands anywhere, from one point to another along
+ * its middle, and has two faces; each face is a run (geometry.ts), so doors, cabinets, mirrors and
+ * outlets go on either side of it just as they do on a wall of the room.
+ */
+export interface Partition {
+  id: string;
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+  thickness: number;
+  // For the construction plan: built new, or here already.
+  status?: "existing" | "new";
+}
+
+/**
+ * Something written on the plan. "key": a numbered note, its text in the column beside the drawing; the
+ * bubble is at x, y and the arrow points to tx, ty (no x: listed beside the drawing only). "text": words on
+ * the drawing itself. "dim": a measured line from x, y to tx, ty.
+ */
+export interface PlanNote {
+  id: string;
+  kind: "key" | "text" | "dim";
+  text: string;
+  x?: number;
+  y?: number;
+  tx?: number;
+  ty?: number;
 }
 
 export type OpeningType = "door" | "window" | "opening";
@@ -242,6 +275,8 @@ export interface PlacedItem {
   doorOpen?: number | null;
   finishId: string | null; // null means the design default
   hinge: "left" | "right";
+  /** Tubs, toilets and sinks that are not white: the color on screen, as #rrggbb. */
+  tint?: string;
   /** Showers, and tubs with a shower over them. */
   shower?: ShowerSpec | null;
   /** Tubs without a shower. */
@@ -298,6 +333,10 @@ export interface DesignData {
   finishes?: import("./finishes").FinishData;
   // The demolition and construction plan: what comes out, in plain words. Missing: nothing chosen.
   demo?: { remove: string[]; notes?: string };
+  // Walls inside the room. Missing: none.
+  partitions?: Partition[];
+  // Notes and measurements on the plan. Missing: none.
+  planNotes?: PlanNote[];
   // Soffits over the cabinets (src/lib/soffit.ts). Missing: none.
   soffits?: Soffit[];
 }
