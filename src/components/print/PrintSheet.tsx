@@ -28,7 +28,7 @@ import { MepLegendGlyph } from "@/components/drawing/MepSymbols";
 import { FINISH_USES, MATERIAL_NAME, USE_NAME, finishKeys, finishQuantity, finishesOf, hasFinishes, type FinishData, type FinishUse } from "@/lib/finishes";
 import { buildSchedule, type ScheduleRow } from "@/lib/schedule";
 import {
-  FIRM, GENERAL_NOTES, INTERPRETATION, LIABILITY, PAPER, SCALES, copyright, drawingArea, fitScale, initials, roomName, sheetId,
+  FIRM, GENERAL_NOTES, INTERPRETATION, LIABILITY, PAPER, PLAN_SCALES, SCALES, copyright, drawingArea, fitScale, initials, roomName, sheetId,
   northAngle, wallDirections, wallsFromNorth, type Paper, type PaperSpec, type Scale,
 } from "@/lib/sheets";
 import type { Catalog, DesignData, DesignRecord } from "@/lib/types";
@@ -45,6 +45,11 @@ function chunk<T>(arr: T[], n: number): T[][] {
 const MARKER = 0.85;
 const GAP = 0.3;
 
+/** Below this many inches across, a room gets an enlarged plan beside the 1/4" one. */
+const SMALL_ROOM = 150;
+/** Between two plans stacked on a sheet: the first one's title and a little air. */
+const STACK = 0.8;
+type PlanFit = { scale: Scale; big?: Scale; widths?: [number, number]; own?: Scale; label: string };
 type Elevation = { run: string; n: number; title: string; scale: Scale; width: number; height: number };
 type Sheet = { id: string; title: string; scale: string; body: React.ReactNode };
 
@@ -101,11 +106,70 @@ export function PrintSheet({ record, catalog, paper = "tabloid" }: { record: Des
   const box = planBox(design, 1);
   const planSpace = { width: area.width - notesWidth - GAP, height: area.height - MARKER };
   // The lettering grows with the scale, so the frame is checked at each scale in turn.
-  const planScale =
-    SCALES.find((s) => {
-      const b = planBox(design, s.k * 0.12);
-      return b.width / s.k <= planSpace.width && b.height / s.k <= planSpace.height;
-    }) ?? fitScale(box.width, box.height, planSpace);
+  const planFit = (tiers?: number): PlanFit => {
+    const at = (x: Scale) => {
+      const b = planBox(design, x.k * 0.12, tiers);
+      return { width: b.width / x.k, height: b.height / x.k };
+    };
+    const inside = (z: { width: number; height: number }) => z.width <= planSpace.width && z.height <= planSpace.height;
+    const scale = PLAN_SCALES.find((x) => inside(at(x))) ?? PLAN_SCALES[PLAN_SCALES.length - 1];
+    const B = shape.bounds;
+    if (scale.k !== 48 || Math.min(B.x1 - B.x0, B.y1 - B.y0) >= SMALL_ROOM) return { scale, label: scale.label };
+    // a small room is too tight for its markers and symbols at 1/4", so an enlarged plan goes on the same sheet
+    const one = at(scale);
+    for (const x of SCALES.filter((q) => q.k < 48)) {
+      const two = at(x);
+      if (one.width + GAP + two.width <= planSpace.width && two.height <= planSpace.height) return { scale, big: x, widths: [one.width, two.width], label: "As noted" };
+      if (two.width <= planSpace.width && one.height + STACK + two.height <= planSpace.height) return { scale, big: x, label: "As noted" };
+    }
+    // on Letter it goes on a sheet of its own, right after
+    const own = SCALES.find((x) => x.k < 48 && inside(at(x)));
+    return { scale, label: scale.label, own };
+  };
+  const planScale = planFit();
+  const addEnlarged = (id: string, title: string, fit: PlanFit, props: Partial<React.ComponentProps<typeof PlanView>>) => {
+    if (!fit.own) return;
+    add({
+      id: `${id}A`, title: `Enlarged ${title}`, scale: fit.own.label,
+      body: (
+        <div className="ds-plan">
+          <div className="ds-plan-draw">
+            <PlanView design={design} catalog={catalog} print={{ scale: fit.own.k }} room={{ name: room, ceiling: `CLG. HT. ${fmtIn(design.room.ceiling)}` }} {...props} />
+            <TitleMarker n={1} title={`Enlarged ${title}`.toUpperCase()} scale={fit.own.label} />
+          </div>
+          <aside className="ds-plan-side" style={{ width: `${notesWidth}in` }}>
+            <div className="ds-north"><NorthArrow angle={northAngle(design)} /></div>
+            <p className="ds-small">Legend and notes: sheet {id}.</p>
+          </aside>
+        </div>
+      ),
+    });
+  };
+  /** A plan of the room at 1/4", with the enlarged one when the room is small. */
+  const drawPlan = (title: string, fit: PlanFit, props: Partial<React.ComponentProps<typeof PlanView>>) => {
+    const name = { name: room, ceiling: `CLG. HT. ${fmtIn(design.room.ceiling)}` };
+    const t = title.toUpperCase();
+    if (!fit.big) {
+      return (
+        <div className="ds-plan-draw">
+          <PlanView design={design} catalog={catalog} print={{ scale: fit.scale.k }} room={fit.own ? undefined : name} {...props} {...(fit.own ? { marks: undefined, cut: undefined } : {})} />
+          <TitleMarker n={1} title={t} scale={fit.scale.label} />
+        </div>
+      );
+    }
+    return (
+      <div className="ds-plan-draw" style={{ display: "flex", flexDirection: fit.widths ? "row" : "column", alignItems: "flex-start", gap: fit.widths ? `${GAP}in` : "0.06in" }}>
+        <div style={fit.widths && { width: `${fit.widths[0]}in`, flex: "none" }}>
+          <PlanView design={design} catalog={catalog} print={{ scale: fit.scale.k }} {...props} marks={undefined} cut={undefined} />
+          <TitleMarker n={1} title={t} scale={fit.scale.label} />
+        </div>
+        <div style={fit.widths && { width: `${fit.widths[1]}in`, flex: "none" }}>
+          <PlanView design={design} catalog={catalog} print={{ scale: fit.big.k }} room={name} {...props} />
+          <TitleMarker n={2} title={`Enlarged ${title}`.toUpperCase()} scale={fit.big.label} />
+        </div>
+      </div>
+    );
+  };
 
   // ---------- the section and detail references (K&B drawing standards, Chapter 4) ----------
   // The cabinet section (ID-5.02, drawing 1) is cut through a base cabinet; its marker goes on that wall's
@@ -228,12 +292,7 @@ export function PrintSheet({ record, catalog, paper = "tabloid" }: { record: Des
     id: planId, title: `${room} Floor Plan`, scale: planScale.label,
     body: (
       <div className="ds-plan">
-        <div className="ds-plan-draw">
-          <PlanView design={design} catalog={catalog} print={{ scale: planScale.k }} marks={marks}
-            cut={cut ? { run: cut.run, s: cut.base.offset + cut.base.width / 3, n: 1, sheet: secSheet } : undefined}
-            room={{ name: room, ceiling: `CLG. HT. ${fmtIn(design.room.ceiling)}` }} />
-          <TitleMarker n={1} title={`${room.toUpperCase()} FLOOR PLAN`} scale={planScale.label} />
-        </div>
+        {drawPlan(`${room} Floor Plan`, planScale, { marks: marks, cut: cut ? { run: cut.run, s: cut.base.offset + cut.base.width / 3, n: 1, sheet: secSheet } : undefined })}
         <aside className="ds-plan-side" style={{ width: `${notesWidth}in` }}>
           <div className="ds-north"><NorthArrow angle={northAngle(design)} /></div>
           <h4>Legend</h4>
@@ -246,6 +305,7 @@ export function PrintSheet({ record, catalog, paper = "tabloid" }: { record: Des
       </div>
     ),
   });
+  addEnlarged(planId, `${room} Floor Plan`, planScale, { marks: marks, cut: cut ? { run: cut.run, s: cut.base.offset + cut.base.width / 3, n: 1, sheet: secSheet } : undefined });
 
   schedulePages.forEach((rows, pi) => add({
     id: sheetId(1, 2 + pi), title: schedulePages.length > 1 ? `${listName} (${pi + 1} of ${schedulePages.length})` : listName, scale: "None",
@@ -255,11 +315,7 @@ export function PrintSheet({ record, catalog, paper = "tabloid" }: { record: Des
   // ---------- the demolition and construction plan, right after the floor plan and its schedule ----------
   if (needsDemoPlan(design)) {
     const keys = newOpeningKeys(design);
-    const demoScale =
-      SCALES.find((s) => {
-        const b = planBox(design, s.k * 0.12, 4);
-        return b.width / s.k <= planSpace.width && b.height / s.k <= planSpace.height;
-      }) ?? fitScale(box.width, box.height, planSpace);
+    const demoScale = planFit(4);
     const removed = design.room.walls.some((w) => w.status === "removed");
     const closed = design.openings.filter((o) => o.status === "close");
     const built = design.room.walls.some((w) => w.status === "new") || closed.length > 0;
@@ -280,11 +336,7 @@ export function PrintSheet({ record, catalog, paper = "tabloid" }: { record: Des
       id: demoId, title: `${room} Demolition and Construction Plan`, scale: demoScale.label,
       body: (
         <div className="ds-plan">
-          <div className="ds-plan-draw">
-            <PlanView design={design} catalog={catalog} print={{ scale: demoScale.k }} demo={{ keys }}
-              room={{ name: room, ceiling: `CLG. HT. ${fmtIn(design.room.ceiling)}` }} />
-            <TitleMarker n={1} title={`${room.toUpperCase()} DEMOLITION AND CONSTRUCTION PLAN`} scale={demoScale.label} />
-          </div>
+          {drawPlan(`${room} Demolition and Construction Plan`, demoScale, { demo: { keys } })}
           <aside className="ds-plan-side ds-mep-side" style={{ width: `${notesWidth}in` }}>
             <div className="ds-north"><NorthArrow angle={northAngle(design)} /></div>
             <h4>Wall types</h4>
@@ -317,6 +369,7 @@ export function PrintSheet({ record, catalog, paper = "tabloid" }: { record: Des
         </div>
       ),
     });
+    addEnlarged(demoId, `${room} Demolition and Construction Plan`, demoScale, { demo: { keys } });
   }
 
   elevationSheets.forEach((rows, si) => add({
@@ -341,11 +394,7 @@ export function PrintSheet({ record, catalog, paper = "tabloid" }: { record: Des
   // ---------- the electrical, lighting and plumbing plan, and its schedules ----------
   const mep = mepOf(design);
   if (mep.items.length) {
-    const mepScale =
-      SCALES.find((s) => {
-        const b = planBox(design, s.k * 0.12, 3);
-        return b.width / s.k <= planSpace.width && b.height / s.k <= planSpace.height;
-      }) ?? fitScale(box.width, box.height, planSpace);
+    const mepScale = planFit(3);
     // two plans, the way a permit counter reads them: electrical, lighting and fans on one, plumbing and gas on the other
     const plans = ([
       { items: mep.items.filter((m) => MEP_KINDS[m.kind].group !== "plumbing"), name: "Electrical, Lighting and Ventilation Plan", notes: electricalNotes(design, mep) },
@@ -355,15 +404,12 @@ export function PrintSheet({ record, catalog, paper = "tabloid" }: { record: Des
     const mepSheets = plans.map((_, i) => sheetId(3, i + 1)).join(" and ");
     const fits = plans.map((x) => paper === "tabloid" && new Set(x.items.map(mepKey)).size + x.notes.length * 1.6 <= 26);
     const loose = plans.filter((_, i) => !fits[i]);
-    plans.forEach((x, i) => add({
+    plans.forEach((x, i) => {
+      add({
       id: sheetId(3, i + 1), title: `${room} ${x.name}`, scale: mepScale.label,
       body: (
         <div className="ds-plan">
-          <div className="ds-plan-draw">
-            <PlanView design={design} catalog={catalog} print={{ scale: mepScale.k }} mep={{ items: x.items }}
-              room={{ name: room, ceiling: `CLG. HT. ${fmtIn(design.room.ceiling)}` }} />
-            <TitleMarker n={1} title={`${room} ${x.name}`.toUpperCase()} scale={mepScale.label} />
-          </div>
+          {drawPlan(`${room} ${x.name}`, mepScale, { mep: { items: x.items } })}
           <aside className="ds-plan-side ds-mep-side" style={{ width: `${notesWidth}in` }}>
             <div className="ds-north"><NorthArrow angle={northAngle(design)} /></div>
             <h4>Legend</h4>
@@ -378,7 +424,9 @@ export function PrintSheet({ record, catalog, paper = "tabloid" }: { record: Des
           </aside>
         </div>
       ),
-    }));
+      });
+      addEnlarged(sheetId(3, i + 1), `${room} ${x.name}`, mepScale, { mep: { items: x.items } });
+    });
     add({
       id: schedId, title: "Lighting and MEP Schedules", scale: "None",
       body: (
@@ -405,11 +453,7 @@ export function PrintSheet({ record, catalog, paper = "tabloid" }: { record: Des
     const fin = finishesOf(design);
     const keys = finishKeys(fin);
     const thick = counter?.thickness ?? 1.5;
-    const finScale =
-      SCALES.find((s) => {
-        const b = planBox(design, s.k * 0.12, 1);
-        return b.width / s.k <= planSpace.width && b.height / s.k <= planSpace.height;
-      }) ?? fitScale(box.width, box.height, planSpace);
+    const finScale = planFit(1);
     const finId = sheetId(4, 1);
     const finSched = sheetId(4, 2);
     const notes = finishNotes(fin, hasCounters || !hasFixtures ? counter?.name ?? "as scheduled" : undefined);
@@ -417,11 +461,7 @@ export function PrintSheet({ record, catalog, paper = "tabloid" }: { record: Des
       id: finId, title: `${room} Finish Plan`, scale: finScale.label,
       body: (
         <div className="ds-plan">
-          <div className="ds-plan-draw">
-            <PlanView design={design} catalog={catalog} print={{ scale: finScale.k }} finish={{ data: fin, keys, counterThick: thick }}
-              room={{ name: room, ceiling: `CLG. HT. ${fmtIn(design.room.ceiling)}` }} />
-            <TitleMarker n={1} title={`${room.toUpperCase()} FINISH PLAN`} scale={finScale.label} />
-          </div>
+          {drawPlan(`${room} Finish Plan`, finScale, { finish: { data: fin, keys, counterThick: thick } })}
           <aside className="ds-plan-side" style={{ width: `${notesWidth}in` }}>
             <div className="ds-north"><NorthArrow angle={northAngle(design)} /></div>
             <h4>Finish symbol</h4>
@@ -435,6 +475,7 @@ export function PrintSheet({ record, catalog, paper = "tabloid" }: { record: Des
         </div>
       ),
     });
+    addEnlarged(finId, `${room} Finish Plan`, finScale, { finish: { data: fin, keys, counterThick: thick } });
     add({
       id: finSched, title: "Finish Schedule", scale: "None",
       body: <FinishSchedule design={design} fin={fin} keys={keys} room={room} thick={thick} sheet={finId} directions={directions} />,
@@ -594,11 +635,7 @@ export function PrintSheet({ record, catalog, paper = "tabloid" }: { record: Des
   // ---------- the soffit plan ----------
   if ((design.soffits ?? []).length) {
     const sos = design.soffits ?? [];
-    const soScale =
-      SCALES.find((s) => {
-        const b = planBox(design, s.k * 0.12, 3);
-        return b.width / s.k <= planSpace.width && b.height / s.k <= planSpace.height;
-      }) ?? fitScale(box.width, box.height, planSpace);
+    const soScale = planFit(3);
     // a soffit deeper or shallower than the wall cabinets under it is why this plan is required (K&B drawing standards)
     const differs = sos.some((so) => design.items.some((i) => i.run === so.wall && i.category === "wall" && i.offset < so.s1 && so.s0 < i.offset + i.width && Math.abs(i.depth - so.depth) > 0.01));
     const soNotes = [
@@ -612,11 +649,7 @@ export function PrintSheet({ record, catalog, paper = "tabloid" }: { record: Des
       id: sheetId(5, 3), title: `${room} Soffit Plan`, scale: soScale.label,
       body: (
         <div className="ds-plan">
-          <div className="ds-plan-draw">
-            <PlanView design={design} catalog={catalog} print={{ scale: soScale.k }} soffit
-              room={{ name: room, ceiling: `CLG. HT. ${fmtIn(design.room.ceiling)}` }} />
-            <TitleMarker n={1} title={`${room.toUpperCase()} SOFFIT PLAN`} scale={soScale.label} />
-          </div>
+          {drawPlan(`${room} Soffit Plan`, soScale, { soffit: true })}
           <aside className="ds-plan-side" style={{ width: `${notesWidth}in` }}>
             <div className="ds-north"><NorthArrow angle={northAngle(design)} /></div>
             <h4>Legend</h4>
@@ -630,6 +663,7 @@ export function PrintSheet({ record, catalog, paper = "tabloid" }: { record: Des
         </div>
       ),
     });
+    addEnlarged(sheetId(5, 3), `${room} Soffit Plan`, soScale, { soffit: true });
   }
 
   if (has3d) add({

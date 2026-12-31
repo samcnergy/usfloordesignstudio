@@ -42,7 +42,7 @@ export interface Scale {
   label: string;
 }
 
-/** Plans and elevations are drawn at 1/2" = 1'-0"; smaller only when a drawing does not fit the sheet. */
+/** Elevations and the countertop plan are drawn at 1/2" = 1'-0"; smaller only when a drawing does not fit the sheet. */
 export const SCALES: Scale[] = [
   { k: 24, label: '1/2" = 1\'-0"' },
   { k: 32, label: '3/8" = 1\'-0"' },
@@ -50,6 +50,9 @@ export const SCALES: Scale[] = [
   { k: 64, label: '3/16" = 1\'-0"' },
   { k: 96, label: '1/8" = 1\'-0"' },
 ];
+
+/** The plans of the room are 1/4" = 1'-0" (owner, 2026-12-31), smaller only for a room too big for the sheet. */
+export const PLAN_SCALES: Scale[] = SCALES.filter((s) => s.k >= 48);
 
 /** The largest standard scale at which a drawing of this real size fits the space. */
 export function fitScale(realWidth: number, realHeight: number, space: { width: number; height: number }): Scale {
