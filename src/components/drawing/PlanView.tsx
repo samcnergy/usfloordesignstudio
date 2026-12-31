@@ -134,10 +134,20 @@ export function planBox(design: DesignData, fs?: number, tiers?: number): { x: n
   return { x: B.x0 - M, y: B.y0 - M, width: B.x1 - B.x0 + 2 * M, height: B.y1 - B.y0 + 2 * M, fs: f };
 }
 
+/** The same frame for the screen at a set scale, with lettering that stays readable (about 11 pixels). */
+function screenBox(design: DesignData, k: number) {
+  const B = roomShape(design.room).bounds;
+  const f = (11 / 96) * k;
+  const M = f * 6;
+  return { x: B.x0 - M, y: B.y0 - M, width: B.x1 - B.x0 + 2 * M, height: B.y1 - B.y0 + 2 * M, fs: f };
+}
+
 /** Elevation markers for the printed plan: which wall each looks at and its number (north wall first, clockwise). */
 export type ElevationMark = { wallId: string; n: number; sheet?: string };
 
-export function PlanView({ design, catalog, selectedId, selectedIds, problemIds, onTargetDown, onBackgroundDown, className, selectedRun, box, print, marks, room, mep, finish, demo, counter, cut, soffit }: ViewProps & {
+export function PlanView({ design, catalog, selectedId, selectedIds, problemIds, onTargetDown, onBackgroundDown, className, selectedRun, box, print, marks, room, mep, finish, demo, counter, cut, soffit, toScale }: ViewProps & {
+  /** On screen, draw at this scale (real inches per inch, 48 for 1/4" to the foot) instead of filling the space. */
+  toScale?: number;
   selectedRun?: string | null; box?: { x0: number; y0: number; x1: number; y1: number } | null;
   /** On the printed plan: the elevation markers and the room's name and ceiling height. */
   marks?: ElevationMark[]; room?: { name: string; ceiling: string };
@@ -160,7 +170,7 @@ export function PlanView({ design, catalog, selectedId, selectedIds, problemIds,
   const isSelected = (id: string) => (selectedIds ? selectedIds.has(id) : selectedId === id);
   const t = design.room.wallThickness;
   const shape = roomShape(design.room);
-  const frameBox = planBox(design, print ? print.scale * 0.12 : undefined, print && mep ? mepTiers(design, mep.items) : print && finish ? 1 : print && demo ? 4 : print && (counter || soffit) ? 3 : undefined);
+  const frameBox = !print && toScale ? screenBox(design, toScale) : planBox(design, print ? print.scale * 0.12 : undefined, print && mep ? mepTiers(design, mep.items) : print && finish ? 1 : print && demo ? 4 : print && (counter || soffit) ? 3 : undefined);
   const fs = frameBox.fs;
   const mono = !!print;
   const frames = new Map(allFrames(design).map((f) => [f.id, f]));
@@ -313,7 +323,7 @@ export function PlanView({ design, catalog, selectedId, selectedIds, problemIds,
       onPointerDown={(e) => onBackgroundDown?.(e)}
       style={print
         ? { width: `${frameBox.width / print.scale}in`, height: `${frameBox.height / print.scale}in`, display: "block" }
-        : { touchAction: "none", userSelect: "none" }}
+        : { touchAction: "none", userSelect: "none", ...(toScale ? { width: `${frameBox.width / toScale}in`, height: `${frameBox.height / toScale}in` } : {}) }}
     >
       <PaintDefs catalog={catalog} />
       <defs>

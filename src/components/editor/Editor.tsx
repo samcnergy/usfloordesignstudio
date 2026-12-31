@@ -220,6 +220,7 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
   const [fillNotes, setFillNotes] = useState<string[] | null>(null);
   const [wizard, setWizard] = useState(false);
   const [sketch, setSketch] = useState<File | null>(null);
+  const [big, setBig] = useState(false); // the top view filling the space instead of at 1/4" scale
   const [help, setHelp] = useState(false);
   const bath = isBath(design);
   const kind = ROOM_NAME[roomTypeOf(design)].toLowerCase();
@@ -1333,7 +1334,9 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
             ) : viewValid === "3d" ? (
               <View3DPanel design={design} catalog={catalog} apply={apply} />
             ) : viewValid === "plan" ? (
+              <div className={big ? "stage-fill" : "stage-scale"} onPointerDown={(e) => { if (e.target === e.currentTarget) { if (tab === "mep") setMepSel(null); else setSelectedId(null); } }}>
               <PlanView
+                toScale={big ? undefined : 48}
                 design={design}
                 catalog={catalog}
                 selectedId={selectedId}
@@ -1344,8 +1347,9 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
                 onTargetDown={tab === "mep" ? undefined : (e, t) => handleTargetDown("plan", e, t)}
                 onBackgroundDown={tab === "mep" ? () => setMepSel(null) : handleBackgroundDown}
                 mep={tab === "mep" ? { items: mepOf(design).items.filter((m) => mepShown(m, mepShow)), selectedId: mepSel, onDown: startMepDrag } : undefined}
-                className="stage-svg"
+                className={big ? "stage-svg" : "stage-true"}
               />
+              </div>
             ) : (
               <ElevationView
                 design={design}
@@ -1363,6 +1367,12 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
           <div className="canvas-foot">
             {notice && <div className="notice">{notice}</div>}
             <div className="foot-row">
+              {viewValid === "plan" && !drawing && (
+                <span className="foot-scale">
+                  <b>{big ? "Enlarged, not to scale" : 'Scale: 1/4" = 1\'-0"'}</b>
+                  <button className="link-btn" onClick={() => setBig((b) => !b)}>{big ? 'Back to 1/4" scale' : "Enlarge"}</button>
+                </span>
+              )}
               <button className="link-btn" onClick={() => setHelp((h) => !h)} aria-expanded={help}>{help ? "Hide shortcuts" : "Shortcuts"}</button>
             </div>
             {help && (
