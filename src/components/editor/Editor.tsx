@@ -58,7 +58,7 @@ type SaveState = "saved" | "unsaved" | "saving" | "error" | "local";
 type Tab = "room" | "cabinets" | "finishes" | "mep" | "print";
 
 /** The five steps, in the order a room gets designed. Any of them can be opened at any time. */
-const STEPS: [Tab, string][] = [["room", "Room"], ["cabinets", "Layout"], ["finishes", "Colors & tile"], ["mep", "Electrical & plumbing"], ["print", "Print"]];
+const STEPS: [Tab, string][] = [["room", "Room"], ["cabinets", "Cabinets & fixtures"], ["finishes", "Colors & tile"], ["mep", "Electrical & plumbing"], ["print", "Print"]];
 
 const CATEGORY_LABEL: Record<Category, string> = {
   base: "Base cabinets",
@@ -1173,7 +1173,6 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
                 Add island
               </button>
               <h3 className="cat-title">Soffits</h3>
-              <p className="muted">A soffit (bulkhead) over the cabinets. A new one starts over the wall cabinets on the wall picked: their run, depth and tops. It prints on the soffit plan and in the front views.</p>
               {(design.soffits ?? []).map((so, i) => {
                 const len = wallLength(design.room, so.wall);
                 const upd = (patch: Partial<Soffit>) => apply((d) => ({ ...d, soffits: (d.soffits ?? []).map((x) => (x.id === so.id ? { ...x, ...patch } : x)) }));
@@ -1205,7 +1204,6 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
               </button>
 
               <h3 className="cat-title">Demolition: what comes out</h3>
-              <p className="muted">Ticked items print on the demolition and construction plan, with the new walls, new doors and windows, and the blocking for the wall cabinets.</p>
               {DEMO_ITEMS.map((x) => (
                 <label key={x} className="wiz-check">
                   <input type="checkbox" checked={design.demo?.remove.includes(x) ?? false}
@@ -1254,7 +1252,6 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
                   onChange={(e) => apply((d) => ({ ...d, northWall: e.target.value }))}>
                   {roomShape(design.room).walls.map((w) => <option key={w.id} value={w.id}>{w.label}{w.open ? " (open)" : ""}</option>)}
                 </select>
-                <span className="muted">Sets the north arrow, names each elevation (North wall, East wall) and starts them at the north wall.</span>
               </label>
               <label className="field">
                 <span className="field-label">Notes for the drawings</span>
@@ -1366,7 +1363,6 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
           <div className="canvas-foot">
             {notice && <div className="notice">{notice}</div>}
             <div className="foot-row">
-              <span className="muted">Drag pieces to move them. Click one to change it.</span>
               <button className="link-btn" onClick={() => setHelp((h) => !h)} aria-expanded={help}>{help ? "Hide shortcuts" : "Shortcuts"}</button>
             </div>
             {help && (
@@ -1382,7 +1378,7 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
         <aside className="panel panel-right">
           {multi && (
             <p className="muted" style={{ margin: "0 0 12px" }}>
-              {selectedIds.size} selected. Drag any of them or use the arrow keys to move them together. Delete removes them all; Ctrl/Cmd+C copies them. The panel below shows one of them.
+              {selectedIds.size} selected
             </p>
           )}
           {selectedId && (
@@ -1428,16 +1424,12 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
             <div className="inspector">
               <div className="insp-head">
                 <div className="insp-label">{problems.length ? `${problems.length} thing${problems.length === 1 ? "" : "s"} to fix` : design.items.length ? "Everything fits" : "Nothing placed yet"}</div>
-                <div className="muted">
-                  {problems.length ? "Click one to see the piece." : bath ? "Clearances, the shower size and the doors are checked as you work." : "Overlaps, doors and windows are checked as you work."}
-                </div>
               </div>
               {problems.length > 0 && (
                 <ul className="list">
                   {problems.map((p, i) => <li key={i}><button className="list-btn problem-row" onClick={() => setSelectedId(p.ids[0])}>{p.message}</button></li>)}
                 </ul>
               )}
-              <p className="muted">Click any piece in the drawing and its size, place and color show here.</p>
             </div>
           )}
         </aside>
@@ -1489,7 +1481,6 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
             <h1 className="page-title">Start with your hand drawing</h1>
             <label className="wiz-choice start-choice start-upload">
               <b>Upload or take a photo of it</b>
-              <span className="muted">The room is drawn to scale from the dimensions you wrote, even if the drawing is not to scale.</span>
               <input type="file" accept="image/*" onChange={(e) => { const f = e.target.files?.[0]; if (f) setSketch(f); e.target.value = ""; }} />
             </label>
             <h2 className="start-or">No drawing? Design it here</h2>
@@ -1501,7 +1492,7 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
                 </button>
               ))}
             </div>
-            <p className="muted">A few questions and it is laid out for you. Or start with an empty room:{" "}
+            <p className="muted">Or start with an empty room:{" "}
               {(["kitchen", "bathroom", "shower"] as const).map((t) => <button key={t} className="link-btn start-link" onClick={() => startAs(t, false)}>{ROOM_NAME[t]}</button>)}
             </p>
             <div><Link href={backHref} className="link-btn">Back to designs</Link></div>
@@ -1519,7 +1510,7 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
             setView("plan");
             setSelectedId(null);
             setActiveRun("A");
-            setFillNotes(["Your room is drawn to scale. Check the doors and windows, then go on to Layout.", ...notes]);
+            setFillNotes(["Your room is drawn to scale. Check the doors and windows, then add cabinets in step 2.", ...notes]);
           }} />
       )}
 
@@ -1629,7 +1620,6 @@ function ProductPicker({
             </button>
             {isOpen && (
               <div className="prod-list">
-                {picks && <span className="muted">Add one, then pick its size on the right.</span>}
                 {list.map((p) => (
                   <button key={p.id} className="prod-row" onClick={() => onAdd(p)} draggable={p.placeable}
                     onDragStart={(e) => { e.dataTransfer.setData("text/x-product", p.id); e.dataTransfer.effectAllowed = "copy"; }}
@@ -1747,7 +1737,6 @@ function ItemInspector({
         <div className="field">
           <span className="field-label">{alone ? "Angle on the floor" : `Angle (turns all of ${onFloorRun.name})`}</span>
           <AngleInput id="it-ang" value={onFloorRun.rotation} onChange={turn} />
-          <p className="muted">Drag it anywhere in the top view. The grip behind it turns it, or press R.</p>
         </div>
       ) : (
         !wallHung && (
@@ -1755,7 +1744,6 @@ function ItemInspector({
             <button className="btn btn-secondary" onClick={lift}>
               Put on the open floor
             </button>
-            <p className="muted">Stands clear of the wall, free to move anywhere and turn to any angle. Dragging it a foot off the wall does the same.</p>
           </div>
         )
       )}
@@ -1912,7 +1900,6 @@ function OpeningInspector({ op, design, update, remove }: { op: Opening; design:
             </button>
           ))}
         </div>
-        {op.status === "close" && <span className="muted">Shown as solid wall in every drawing of the new room; the construction plan shows the infill. Cabinets can go here.</span>}
       </div>
       {op.type === "door" && (
         <div className="field">
@@ -1933,15 +1920,6 @@ function OpeningInspector({ op, design, update, remove }: { op: Opening; design:
       </div>
     </div>
   );
-}
-
-/** Which way the fronts of a run at this angle look, in plain words. */
-function facing(rotation: number): string {
-  const a = wrapAngle(rotation + 90); // fronts face a quarter turn clockwise from the run
-  const names = ["right", "down", "left", "up"];
-  const near = Math.round(a / 90) % 4;
-  const exact = Math.abs(angleGap(a, near * 90)) < 1;
-  return exact ? names[near] : `between ${names[Math.floor(a / 90) % 4]} and ${names[(Math.floor(a / 90) + 1) % 4]}`;
 }
 
 /** Any angle in degrees, with the four square angles and 15 degree steps one click away. */
@@ -1987,7 +1965,6 @@ function IslandInspector({ island, update, turn, remove }: { island: Island; upd
     <div className="inspector">
       <div className="insp-head">
         <div className="insp-label">{island.name}</div>
-        <div className="muted">Drag it in the top view, or type its position. The grip behind it turns it, or press R.</div>
       </div>
       <label className="field">
         <span className="field-label">Name</span>
@@ -2000,10 +1977,6 @@ function IslandInspector({ island, update, turn, remove }: { island: Island; upd
       <div className="field">
         <span className="field-label">Angle</span>
         <AngleInput id="is-ang" value={island.rotation} onChange={turn} />
-        <p className="muted">
-          The run points this way in the top view, and the fronts face a quarter turn clockwise from it. At {Math.round(wrapAngle(island.rotation))}
-          {"°"} the fronts face {facing(island.rotation)}.
-        </p>
       </div>
       <div className="insp-actions">
         <button className="btn btn-danger" onClick={remove}>
@@ -2071,11 +2044,6 @@ function DesignColors({
           min={0}
           max={12}
           onChange={(v) => apply((d) => setCrown(d, v))}
-          hint={
-            design.crown
-              ? `Wall cabinets stop at ${fmtIn(design.room.ceiling - design.crown)}, leaving room for the crown.`
-              : `Wall cabinets run flush with the ${fmtIn(design.room.ceiling)} ceiling.`
-          }
         />
         {design.items.some((i) => i.category === "wall" && i.mountHeight > 0 && Math.abs(i.mountHeight + i.height - (design.room.ceiling - (design.crown ?? 0))) > 0.01) && (
           <button className="btn btn-secondary" onClick={() => apply((d) => levelWallCabinets(d, d.room.ceiling - (d.crown ?? 0)))}>
@@ -2144,7 +2112,6 @@ function PhotosPanel({
   return (
     <div className="stack">
       <h3 className="cat-title">Photos</h3>
-      <p className="muted">Photos of the room as it is now. They print on the last page.</p>
       <label className="btn btn-secondary">
         {busy ? "Uploading..." : "Add photos"}
         <input

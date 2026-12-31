@@ -114,9 +114,6 @@ export function MepPanel({ show, setShow, design, apply, selectedId, setSelected
       <button className="btn btn-primary btn-fill" onClick={layout}>
         {mep.items.some((m) => m.auto) ? "Lay out again" : "Lay out outlets, lights and plumbing"}
       </button>
-      <p className="muted">{bath
-        ? "Places the outlet by each sink, the lights, the exhaust fan, the shower and tub faucets, the water, the drains and the switches by the door."
-        : "Places the counter and appliance outlets, the hook-ups, the lights and the switches by the door."} Pieces you added yourself stay.</p>
       {notes.length > 0 && (
         <div className="fill-notes">
           {notes.map((n, i) => <p key={i}>{n}</p>)}
@@ -130,7 +127,7 @@ export function MepPanel({ show, setShow, design, apply, selectedId, setSelected
             <MepLegendGlyph kind={selected.kind} tag={selected.tag} />
             <b>{MEP_KINDS[selected.kind].name}</b>
           </div>
-          {selected.wall && <span className="muted">On {wallName(selected.wall)}, {Math.round(selected.offset)}&quot; from its left end. Drag it to move it.</span>}
+          {selected.wall && <span className="muted">On {wallName(selected.wall)}, {Math.round(selected.offset)}&quot; from its left end</span>}
           <label className="field">
             <span className="field-label">Type mark</span>
             <input className="input" value={selected.tag} placeholder="For example GFCI, DW, R1" onChange={(e) => update({ tag: e.target.value.toUpperCase().slice(0, 8) })} />
@@ -161,7 +158,6 @@ export function MepPanel({ show, setShow, design, apply, selectedId, setSelected
                   Switch {i + 1} on {wallName(sw.wall)}{sw.tag ? ` (${sw.tag === "3" ? "3-way" : sw.tag})` : ""}
                 </label>
               ))}
-              <span className="muted">Tick two switches for a 3-way.</span>
             </div>
           )}
           {selected.kind === "switch" && (
@@ -203,9 +199,7 @@ export function MepPanel({ show, setShow, design, apply, selectedId, setSelected
             <button className="btn btn-secondary" onClick={() => setSelectedId(null)}>Done</button>
           </div>
         </div>
-      ) : (
-        <span className="muted">Click a symbol in the top view to change or delete it. Wall pieces go on the wall picked above.</span>
-      )}
+      ) : null}
 
       {PALETTE.filter((g) => g.items.some((k) => mepShown(k, show))).map((g) => (
         <div key={g.title} className="field">
@@ -227,7 +221,6 @@ export function MepPanel({ show, setShow, design, apply, selectedId, setSelected
       {keys.length > 0 && (
         <div className="field">
           <span className="field-label">Schedule details</span>
-          <span className="muted">Typed once per type; they print in the lighting and MEP schedules.</span>
           {keys.map(([k, m]) => {
             const sp = mep.specs[k] ?? {};
             const open = openKey === k;

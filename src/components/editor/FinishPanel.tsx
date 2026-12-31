@@ -37,7 +37,6 @@ export function FinishPanel({ design, catalog, apply }: { design: DesignData; ca
   return (
     <>
       <h3 className="cat-title">Floor, walls and tile</h3>
-      <p className="muted">Pick what goes on each surface. It prints as a finish plan and schedule, with quantities.</p>
       {usesFor(design).map((u) => {
         const e = fin.uses[u];
         const isOpen = open === u;
@@ -113,7 +112,6 @@ export function FinishPanel({ design, catalog, apply }: { design: DesignData; ca
         </div>
       )}
       <h3 className="cat-title">Countertop slab (for the seam layout)</h3>
-      <p className="muted">The usable slab size from the fabricator or the material&apos;s spec sheet. With it, the countertop plan shows where the seams go and lists the pieces.</p>
       <div className="field">
         <span className="field-label">Slab length x width (inches)</span>
         <div className="chips">
@@ -125,7 +123,6 @@ export function FinishPanel({ design, catalog, apply }: { design: DesignData; ca
         </div>
       </div>
       <h3 className="cat-title">Sink and faucet (for the countertop plan)</h3>
-      <p className="muted">From the sink and faucet spec sheets. What is left blank prints as &quot;per template&quot; for the fabricator.</p>
       <label className="field">
         <span className="field-label">Sink model</span>
         <input className="input" value={fin.sink?.model ?? ""} onChange={(e) => setSink({ model: e.target.value })} />

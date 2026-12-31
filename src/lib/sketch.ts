@@ -255,7 +255,7 @@ export function sketchDesign(base: DesignData, catalog: Catalog, read: SketchRea
     if (!done) loose.push(name);
   }
   if (moved.length) notes.push(`Placed by eye or to the nearest catalog size, so check them: ${moved.join(", ")}.`);
-  if (loose.length) notes.push(`On the drawing but not placed: ${loose.join(", ")}. Add them in the Layout step.`);
+  if (loose.length) notes.push(`On the drawing but not placed: ${loose.join(", ")}. Add them in the Cabinets & fixtures step.`);
   if (ceiling === null && read.ceiling === null) notes.push('The ceiling height is not written, so 96" was used.');
   return { design, notes };
 }
