@@ -33,7 +33,10 @@ export function fmtFtIn(value: number): string {
 export function parseLength(input: string): number | null {
   let s = input.trim().toLowerCase();
   if (!s) return null;
-  s = s.replace(/feet|foot|ft/g, "'").replace(/inches|inch|in/g, '"').replace(/”|″/g, '"').replace(/’|′/g, "'");
+  // whatever the keyboard makes of a foot or inch mark, and typed fractions like 90½
+  s = s.replace(/(feet|foot|ft)\.?/g, "'").replace(/(inches|inch|in)\.?/g, '"').replace(/[‘’′`´]/g, "'").replace(/[“”″„]|''/g, '"');
+  s = s.replace(/[½¼¾⅛⅜⅝⅞]/g, (c) => ` ${{ "½": "1/2", "¼": "1/4", "¾": "3/4", "⅛": "1/8", "⅜": "3/8", "⅝": "5/8", "⅞": "7/8" }[c]}`).trim();
+  s = s.replace(/(^|[^\d])\.(\d)/g, "$10.$2");
   let feet = 0;
   const ft = s.match(/^(\d+(?:\.\d+)?)\s*'\s*-?\s*(.*)$/);
   if (ft) {

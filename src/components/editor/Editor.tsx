@@ -1840,9 +1840,9 @@ function ItemInspector({
         <LengthInput id="it-w" label="Exact width" value={item.width} min={0.5} max={120} onChange={(v) => update({ width: v })} />
         <LengthInput id="it-d" label="Depth" value={item.depth} min={0.5} max={item.category === "fixture" ? 96 : 48} onChange={(v) => update({ depth: v })} />
         {wallHung ? (
-          <LengthInput id="it-m" label="Floor to bottom" value={item.mountHeight} min={1} max={design.room.ceiling} onChange={(v) => update({ mountHeight: v })} />
+          <LengthInput id="it-m" label="Floor to bottom" value={item.mountHeight} min={1} max={design.room.ceiling} maxIs="the ceiling height" onChange={(v) => update({ mountHeight: v })} />
         ) : (
-          <LengthInput id="it-h" label="Height" value={item.height} min={1} max={design.room.ceiling} onChange={(v) => update({ height: v })} />
+          <LengthInput id="it-h" label="Height" value={item.height} min={1} max={design.room.ceiling} maxIs="the ceiling height" onChange={(v) => update({ height: v })} />
         )}
       </div>
 
@@ -1950,8 +1950,8 @@ function OpeningInspector({ op, design, update, remove }: { op: Opening; design:
       <div className="grid2">
         <LengthInput id="op-off" label="From left end" value={op.offset} min={0} max={len} onChange={(v) => update({ offset: v })} hint={`${fmtIn(len - op.offset - op.width)} to right end`} />
         <LengthInput id="op-w" label="Width" value={op.width} min={6} max={len} onChange={(v) => update({ width: v })} />
-        <LengthInput id="op-h" label="Height" value={op.height} min={6} max={design.room.ceiling} onChange={(v) => update({ height: v })} />
-        {op.type === "window" && <LengthInput id="op-s" label="Floor to sill" value={op.sill} min={0} max={design.room.ceiling} onChange={(v) => update({ sill: v })} />}
+        <LengthInput id="op-h" label="Height" value={op.height} min={6} max={design.room.ceiling} maxIs="the ceiling height" onChange={(v) => update({ height: v })} />
+        {op.type === "window" && <LengthInput id="op-s" label="Floor to sill" value={op.sill} min={0} max={design.room.ceiling} maxIs="the ceiling height" onChange={(v) => update({ sill: v })} />}
       </div>
       <div className="field">
         <span className="field-label">For the construction plan</span>

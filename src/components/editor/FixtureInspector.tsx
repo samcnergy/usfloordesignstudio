@@ -57,9 +57,9 @@ export function FixtureInspector({ item, design, update }: { item: PlacedItem; d
           {sides.left !== "room" && chips("Left end is", sp.left, [["glass", "Glass"], ["wall", "A new wall"]] as const, (v) => set({ left: v }))}
           {sides.right !== "room" && chips("Right end is", sp.right, [["glass", "Glass"], ["wall", "A new wall"]] as const, (v) => set({ right: v }))}
           <div className="grid2">
-            <LengthInput id="sh-hh" label="Shower head height" value={sp.headHeight} min={48} max={design.room.ceiling} onChange={(v) => set({ headHeight: v })} />
+            <LengthInput id="sh-hh" label="Shower head height" value={sp.headHeight} min={48} max={design.room.ceiling} maxIs="the ceiling height" onChange={(v) => set({ headHeight: v })} />
             <LengthInput id="sh-vh" label="Valve height" value={sp.valveHeight} min={20} max={72} onChange={(v) => set({ valveHeight: v })} />
-            <LengthInput id="sh-tt" label="Tile up to" value={sp.tileTop ?? design.room.ceiling} min={48} max={design.room.ceiling} onChange={(v) => set({ tileTop: v >= design.room.ceiling ? null : v })} />
+            <LengthInput id="sh-tt" label="Tile up to" value={sp.tileTop ?? design.room.ceiling} min={48} max={design.room.ceiling} maxIs="the ceiling height" onChange={(v) => set({ tileTop: v >= design.room.ceiling ? null : v })} />
           </div>
         </>
       )}
