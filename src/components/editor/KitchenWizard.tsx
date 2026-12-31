@@ -30,7 +30,7 @@ function ShapePicture({ shape, island }: { shape: Shape; island?: boolean }) {
   );
 }
 
-function LengthInput({ label, value, onChange, hint }: { label: string; value: number; onChange: (v: number) => void; hint?: string }) {
+export function WizardLength({ label, value, onChange, hint }: { label: string; value: number; onChange: (v: number) => void; hint?: string }) {
   const [text, setText] = useState(fmtFtIn(value));
   const parsed = parseLength(text);
   return (
@@ -107,9 +107,9 @@ export function KitchenWizard({ design, catalog, onDone, onClose }: {
             <div className="wiz-size">
               <ShapePicture shape={spec.shape} island={spec.island} />
               <div className="wiz-fields">
-                <LengthInput label="Wall A (the top wall)" value={spec.width} onChange={(v) => set({ width: v })} />
-                <LengthInput label="Wall B (the right wall)" value={spec.depth} onChange={(v) => set({ depth: v })} />
-                <LengthInput label="Ceiling height" value={spec.ceiling} onChange={(v) => set({ ceiling: v })} hint="Most homes: 8' (96&quot;)." />
+                <WizardLength label="Wall A (the top wall)" value={spec.width} onChange={(v) => set({ width: v })} />
+                <WizardLength label="Wall B (the right wall)" value={spec.depth} onChange={(v) => set({ depth: v })} />
+                <WizardLength label="Ceiling height" value={spec.ceiling} onChange={(v) => set({ ceiling: v })} hint="Most homes: 8' (96&quot;)." />
               </div>
             </div>
           </section>

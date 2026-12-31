@@ -37,6 +37,11 @@ export const STYLE_LABEL: Record<Style, string> = {
   filler: "Filler",
   panel: "Panel",
   accessory: "Accessory (not drawn)",
+  toilet: "Toilet",
+  bathtub: "Bathtub",
+  shower: "Shower",
+  pedestal_sink: "Pedestal sink",
+  mirror: "Mirror",
 };
 
 export const CATEGORY_NAME: Record<Category, string> = {
@@ -48,6 +53,7 @@ export const CATEGORY_NAME: Record<Category, string> = {
   filler: "Filler",
   panel: "Panel",
   accessory: "Accessory",
+  fixture: "Bath fixtures",
 };
 
 type Table = "ds_manufacturers" | "ds_product_lines" | "ds_products" | "ds_finishes" | "ds_countertops";

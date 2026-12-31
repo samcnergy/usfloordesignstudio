@@ -146,7 +146,7 @@ export async function saveDesign(
 ): Promise<void> {
   const { error } = await sb
     .from("ds_designs")
-    .update({ ...meta, name: meta.name.trim() || "Untitled kitchen", data })
+    .update({ ...meta, name: meta.name.trim() || "Untitled design", data })
     .eq("id", id);
   if (error) throw error;
 }

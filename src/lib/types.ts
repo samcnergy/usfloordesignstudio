@@ -1,7 +1,11 @@
 // Shared types for US Floor Design Studio.
 // All lengths are in inches.
 
-export type Category = "base" | "wall" | "tall" | "vanity" | "appliance" | "filler" | "panel" | "accessory";
+// "fixture" is for bathroom pieces that come with the program (src/lib/fixtures.ts), not from the catalog tables.
+export type Category = "base" | "wall" | "tall" | "vanity" | "appliance" | "filler" | "panel" | "accessory" | "fixture";
+
+/** What is being designed. Designs saved before bathrooms were added have none and are kitchens. */
+export type RoomType = "kitchen" | "bathroom" | "shower";
 
 export const CATEGORIES: Category[] = ["base", "wall", "tall", "vanity", "appliance", "filler", "panel", "accessory"];
 
@@ -28,8 +32,14 @@ export type Style =
   | "hood"
   | "filler"
   | "panel"
-  | "accessory";
+  | "accessory"
+  | "toilet"
+  | "bathtub"
+  | "shower"
+  | "pedestal_sink"
+  | "mirror";
 
+/** The styles a catalog product can have; the bathroom fixtures are built in. */
 export const STYLES: Style[] = [
   "base", "drawer_base", "sink_base", "blind_corner_base", "lazy_susan", "open_shelf",
   "wall", "wall_blind_corner", "wall_diagonal", "wall_microwave", "wine_rack", "plate_rack",
@@ -180,6 +190,33 @@ export interface Soffit {
   bottom: number;
 }
 
+/** How a shower, or the shower over a tub, is built. All heights are above the finished floor. */
+export interface ShowerSpec {
+  entry: "door" | "sliding" | "open" | "curtain";
+  /** Clear width of the way in, for a hinged door or an open entry. */
+  doorWidth: number;
+  curb: boolean;
+  drain: "center" | "linear";
+  seat: "none" | "left" | "right" | "back";
+  /** The wall with the valve and the shower head, facing the back wall from the entry. */
+  plumbing: "left" | "right" | "back";
+  handShower: boolean;
+  headHeight: number;
+  valveHeight: number;
+  niche: { wall: "left" | "right" | "back"; width: number; height: number; bottom: number } | null;
+  /** Top of the wall tile; null runs it to the ceiling. */
+  tileTop: number | null;
+  /** A side that is not against a wall of the room: glass, or a wall built for it. */
+  left: "glass" | "wall";
+  right: "glass" | "wall";
+}
+
+/** Where a tub's faucet stands. A freestanding tub usually has one that rises from the floor beside it. */
+export interface TubFaucet {
+  mount: "floor" | "wall" | "deck";
+  side: "left" | "right" | "back" | "front";
+}
+
 export interface PlacedItem {
   id: string;
   productId?: string;
@@ -204,6 +241,10 @@ export interface PlacedItem {
   doorOpen?: number | null;
   finishId: string | null; // null means the design default
   hinge: "left" | "right";
+  /** Showers, and tubs with a shower over them. */
+  shower?: ShowerSpec | null;
+  /** Tubs without a shower. */
+  tubFaucet?: TubFaucet | null;
 }
 
 // Order-only items that are not drawn: molding, roll-out trays, panels, and so on.
@@ -225,6 +266,8 @@ export interface DesignPhoto {
 
 export interface DesignData {
   version: 1;
+  // Kitchen, bathroom or shower. Missing: a kitchen, or a design not started yet.
+  roomType?: RoomType;
   room: Room;
   islands: Island[];
   openings: Opening[];
@@ -269,10 +312,11 @@ export interface DesignRecord {
   updated_at: string;
 }
 
-export function emptyDesign(): DesignData {
+export function emptyDesign(roomType?: RoomType): DesignData {
   return {
     version: 1,
-    room: rectangleRoom(144, 120),
+    ...(roomType ? { roomType } : {}),
+    room: roomType === "bathroom" ? rectangleRoom(96, 60) : roomType === "shower" ? rectangleRoom(60, 66) : rectangleRoom(144, 120),
     islands: [],
     openings: [],
     items: [],
@@ -305,7 +349,7 @@ export function normalizeRoom(raw: unknown): Room {
   const wallThickness = typeof r.wallThickness === "number" ? r.wallThickness : 4.5;
   if (Array.isArray(r.walls) && r.walls.length >= 3) {
     return {
-      walls: r.walls.map((w) => ({ id: String(w.id), length: Number(w.length) || 0, corner: Number(w.corner) || 90, ...(w.open ? { open: true } : {}) })),
+      walls: r.walls.map((w) => ({ id: String(w.id), length: Number(w.length) || 0, corner: Number(w.corner) || 90, ...(w.open ? { open: true } : {}), ...(w.status ? { status: w.status } : {}) })),
       ceiling,
       wallThickness,
       ...(typeof r.rotation === "number" && r.rotation !== 0 ? { rotation: r.rotation } : {}),

@@ -22,6 +22,9 @@ import { soffitQuad, soffitsOf } from "@/lib/soffit";
 import type { SinkSpec } from "@/lib/finishes";
 import { MEP_KINDS, type MepItem } from "@/lib/mep";
 import { BASE_TOP, COUNTER_STYLES, CENTERLINE_STYLES, OVERHANG, applianceDoors, doorReach, centerlines, counterOutlines, openingStops, planLine, planTiers } from "@/lib/plan";
+import { FixturePlan } from "./FixtureArt";
+import { sinkCenter } from "@/lib/bath";
+import { centerOf } from "@/lib/plan";
 import type { DrawTarget, ViewProps } from "./ElevationView";
 import { PROBLEM, PaintDefs, SELECT, finishPaint, monoPaint } from "./paint";
 
@@ -191,8 +194,20 @@ export function PlanView({ design, catalog, selectedId, selectedIds, problemIds,
       ? Math.max(0, ...design.items.filter((o) => o.run === it.run && o.mountHeight > 0 && o.offset < it.offset + it.width - 0.01 && it.offset < o.offset + o.width - 0.01).map((o) => o.depth))
       : 0;
     const labelPoint = pointOn(frame, it.offset + it.width / 2, isUpper ? Math.min(it.depth * 0.38, 5) : cover > 0 ? Math.max(cover + (it.depth - cover) / 2, it.depth * 0.66) : it.depth * 0.66);
-    const label = itemLabel(it);
-    const span = Math.min(it.width, it.depth);
+    const label = it.category === "fixture" ? (it.style === "mirror" ? "" : itemLabel(it)) : itemLabel(it);
+    if (it.style === "toilet") { const p = pointOn(frame, it.offset + it.width / 2, 4.4); labelPoint.x = p.x; labelPoint.y = p.y; }
+    if (it.style === "shower" || it.style === "bathtub") { const p = pointOn(frame, it.offset + it.width / 2, it.depth * (it.style === "shower" ? 0.76 : 0.5)); labelPoint.x = p.x; labelPoint.y = p.y; }
+    let span = Math.min(it.width, it.depth);
+    const bowl = it.category === "vanity" ? sinkCenter(it) : null;
+    if (bowl !== null) {
+      // clear of the bowl: on the drawer side when there is one, else along the front edge
+      const c = it.offset + it.width / 2;
+      const side = Math.abs(bowl - c) > 1;
+      const p = side ? pointOn(frame, bowl > c ? (it.offset + bowl - 8.5) / 2 : (it.offset + it.width + bowl + 8.5) / 2, it.depth * 0.5) : pointOn(frame, c, it.depth - 2.4);
+      labelPoint.x = p.x;
+      labelPoint.y = p.y;
+      if (side) span = it.width / 2 - 8.5 + Math.abs(bowl - c);
+    }
     const lfs = Math.min(fs * 0.85, Math.max(span / Math.max(label.length * 0.62, 1), fs * 0.45));
     const text = (
       <text
@@ -218,11 +233,12 @@ export function PlanView({ design, catalog, selectedId, selectedIds, problemIds,
           points={pointsAttr(quad)}
           fill={mono ? (hidden ? "none" : "#FFFFFF") : paint.fill}
           fillOpacity={mono ? 1 : isUpper ? 0.55 : 1}
-          stroke={problem ? PROBLEM : "#1A1D1F"}
+          stroke={problem ? PROBLEM : it.style === "toilet" ? "none" : "#1A1D1F"}
           strokeWidth={problem ? 0.7 : mono ? (hidden ? 0.3 : 0.45) : 0.35}
           strokeDasharray={mono ? (hidden ? `${fs * 0.5} ${fs * 0.3}` : undefined) : isUpper ? "1.6 1" : undefined}
         />
-        {!isUpper && !mono && <line x1={f0.x} y1={f0.y} x2={f1.x} y2={f1.y} stroke="#1A1D1F" strokeWidth={0.8} />}
+        <FixturePlan design={design} item={it} frame={frame} />
+        {!isUpper && !mono && it.style !== "toilet" && !(it.style === "shower") && <line x1={f0.x} y1={f0.y} x2={f1.x} y2={f1.y} stroke="#1A1D1F" strokeWidth={0.8} />}
         {selected && <polygon points={pointsAttr(runQuad(frame, it.offset - 0.6, it.offset + it.width + 0.6, -0.6, it.depth + 0.6))} fill="none" stroke={SELECT} strokeWidth={1.1} />}
         {part === "all" ? text : null}
       </g>
@@ -522,6 +538,10 @@ export function PlanView({ design, catalog, selectedId, selectedIds, problemIds,
             if (!frame) return null;
             return <polygon key={it.id} points={pointsAttr(itemQuad(it, frame))} fill="#FFFFFF" stroke="#8A8D90" strokeWidth={0.22} />;
           })}
+          {design.items.filter((it) => it.category === "fixture").map((it) => {
+            const frame = frames.get(it.run);
+            return frame ? <g key={`fx-${it.id}`} opacity={0.45}><FixturePlan design={design} item={it} frame={frame} /></g> : null;
+          })}
           {counterOutlines(design, frames).map((q, i) => (
             <polygon key={`ctr-${i}`} points={pointsAttr(q)} fill="#FFFFFF" stroke="#000000" strokeWidth={0.4} />
           ))}
@@ -537,6 +557,10 @@ export function PlanView({ design, catalog, selectedId, selectedIds, problemIds,
             if (!frame) return null;
             const hidden = planLine(design, it) === "hidden";
             return <polygon key={it.id} points={pointsAttr(itemQuad(it, frame))} fill="none" stroke="#A6A9AC" strokeWidth={0.25} strokeDasharray={hidden ? `${fs * 0.5} ${fs * 0.3}` : undefined} />;
+          })}
+          {design.items.filter((it) => it.category === "fixture" || it.category === "vanity").map((it) => {
+            const frame = frames.get(it.run);
+            return frame ? <g key={`fx-${it.id}`} opacity={0.4}><FixturePlan design={design} item={it} frame={frame} /></g> : null;
           })}
         </g>
       ) : mono ? (
@@ -680,7 +704,7 @@ export function PlanView({ design, catalog, selectedId, selectedIds, problemIds,
                 const centers = new Map<number, { x: number; y: number }>();
                 for (const c of cls) {
                   const key = Math.round(c * 1000) / 1000;
-                  const it = design.items.find((i) => i.run === w.id && Math.abs(i.offset + i.width / 2 - c) < 0.25);
+                  const it = design.items.find((i) => i.run === w.id && Math.abs(centerOf(i) - c) < 0.25);
                   centers.set(key, pointOn(w, c, (it?.depth ?? 24) / 2));
                 }
                 tiers.push(<DimChain key="cl" origin={w.origin} u={w.u} o={o} d={d} stops={[0, ...cls, w.length]} fs={fs * 0.8} from={t} centers={centers} />);
@@ -817,6 +841,10 @@ export function PlanView({ design, catalog, selectedId, selectedIds, problemIds,
           ...(marks ?? []).map((m) => markerCenter(m.wallId)).filter((c): c is { x: number; y: number } => !!c),
           // on the MEP plan, the lights and other symbols out in the room
           ...(mep?.items ?? []).filter((m) => !m.wall).map((m) => ({ x: m.x, y: m.y })),
+          ...(mep?.items ?? []).flatMap((m) => {
+            const f = m.wall ? frames.get(m.wall) : null;
+            return f ? [pointOn(f, m.offset, 6)] : [];
+          }),
           // the section cut's bubble and its arrow
           ...(cut && frames.get(cut.run) && print ? (() => {
             const f = frames.get(cut.run)!;

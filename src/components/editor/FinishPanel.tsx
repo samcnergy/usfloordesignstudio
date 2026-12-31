@@ -6,7 +6,7 @@
 // (with quantities) are made from these.
 
 import { useState } from "react";
-import { FINISH_USES, MATERIALS_FOR, MATERIAL_NAME, USE_NAME, finishKeys, finishQuantity, finishesOf, type FinishData, type FinishEntry, type FinishUse, type SinkSpec } from "@/lib/finishes";
+import { usesFor, MATERIALS_FOR, MATERIAL_NAME, USE_NAME, finishKeys, finishQuantity, finishesOf, type FinishData, type FinishEntry, type FinishUse, type SinkSpec } from "@/lib/finishes";
 import type { Catalog, DesignData } from "@/lib/types";
 
 const FIELDS: [keyof FinishEntry, string, string][] = [
@@ -35,9 +35,10 @@ export function FinishPanel({ design, catalog, apply }: { design: DesignData; ca
   const setSink = (patch: Partial<SinkSpec>) => set((f) => ({ ...f, sink: { ...(f.sink ?? {}), ...patch } }));
 
   return (
-    <div className="panel-scroll stack">
-      <p className="muted">Pick what goes on each surface. The finish plan and finish schedule print with the drawings once anything is picked.</p>
-      {FINISH_USES.map((u) => {
+    <>
+      <h3 className="cat-title">Floor, walls and tile</h3>
+      <p className="muted">Pick what goes on each surface. It prints as a finish plan and schedule, with quantities.</p>
+      {usesFor(design).map((u) => {
         const e = fin.uses[u];
         const isOpen = open === u;
         return (
@@ -56,7 +57,7 @@ export function FinishPanel({ design, catalog, apply }: { design: DesignData; ca
                 </div>
                 {e && (
                   <>
-                    {(u === "floor" || u === "backsplash") && e.material !== "paint" && e.material !== "carpet" && (
+                    {(u === "floor" || u === "backsplash" || u === "shower_walls" || u === "shower_floor") && e.material !== "paint" && e.material !== "carpet" && (
                       <div className="field">
                         <span className="field-label">{["wood", "vinyl", "laminate"].includes(e.material) ? "Plank width x length (inches)" : "Tile size (inches)"}</span>
                         <div className="chips">
@@ -82,6 +83,9 @@ export function FinishPanel({ design, catalog, apply }: { design: DesignData; ca
           </div>
         );
       })}
+      <details className="more">
+      <summary>Countertop edge, sink and slab details</summary>
+      <div className="stack">
       <div className="field">
         <span className="field-label">Countertop edge</span>
         <div className="chips">
@@ -160,6 +164,8 @@ export function FinishPanel({ design, catalog, apply }: { design: DesignData; ca
           )}
         </div>
       )}
-    </div>
+      </div>
+      </details>
+    </>
   );
 }

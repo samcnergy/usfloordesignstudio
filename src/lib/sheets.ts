@@ -71,7 +71,7 @@ export const FIRM = {
 
 /** Liability disclaimer, in capitals, in the title block of every sheet. */
 export const LIABILITY =
-  "THESE DRAWINGS ARE AN INSTRUMENT OF SERVICE SHOWING THE DESIGN INTENT FOR CABINETRY, COUNTERTOPS AND FINISHES. " +
+  "THESE DRAWINGS ARE AN INSTRUMENT OF SERVICE SHOWING THE DESIGN INTENT FOR CABINETRY, COUNTERTOPS, FIXTURES AND FINISHES. " +
   "THEY ARE NOT FOR ARCHITECTURAL OR ENGINEERING USE. VERIFY ALL DIMENSIONS AND CONDITIONS ON SITE BEFORE ORDERING OR " +
   "STARTING WORK, AND REPORT ANY DISCREPANCY TO THE DESIGNER AT ONCE.";
 
@@ -138,7 +138,8 @@ export function wallsFromNorth<T extends { id: string }>(design: DesignData, wal
   return [...walls.slice(start), ...walls.slice(0, start)];
 }
 
-export const roomName = (design: DesignData) => (design.roomName ?? "").trim() || "Kitchen";
+export const ROOM_NAME = { kitchen: "Kitchen", bathroom: "Bathroom", shower: "Shower" } as const;
+export const roomName = (design: DesignData) => (design.roomName ?? "").trim() || ROOM_NAME[design.roomType ?? "kitchen"];
 
 /** Initials of a name, for "Drawn by". */
 export const initials = (name: string | null | undefined) =>

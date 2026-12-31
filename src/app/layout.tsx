@@ -8,7 +8,7 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: { default: "US Floor Design Studio", template: "%s | US Floor Design Studio" },
-  description: "Kitchen layout and cabinet design for US Floor Design Center.",
+  description: "Kitchen, bathroom and shower design for US Floor Design Center.",
   robots: { index: false, follow: false },
 };
 

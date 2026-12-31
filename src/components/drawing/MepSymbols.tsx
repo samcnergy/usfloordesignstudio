@@ -7,7 +7,7 @@
 
 import type { PointerEvent as ReactPointerEvent, ReactNode } from "react";
 import { MEP_KINDS, mepPoint, type MepItem, type MepKind } from "@/lib/mep";
-import { pointsAttr, roomShape, type Vec } from "@/lib/geometry";
+import { insideRoom, pointsAttr, roomShape, type Vec } from "@/lib/geometry";
 import type { DesignData } from "@/lib/types";
 
 const INK = "#000000";
@@ -85,6 +85,29 @@ export function mepGlyph(kind: MepKind, p: Vec, n: Vec, u: Vec, r: number, extra
       return { body: <g>{circle(p, r * 1.2, "none", `${r * 0.35} ${r * 0.25}`)}{text(p, "G", r * 1.1)}</g>, tagAt: add(p, n, r * 2) };
     case "smoke":
       return { body: <g>{circle(p, r * 1.1)}{text(p, "SD", r * 0.8)}</g>, tagAt: add(p, n, r * 2) };
+    case "vent_fan": {
+      const q = [add(add(p, u, -r * 1.2), n, -r * 1.2), add(add(p, u, r * 1.2), n, -r * 1.2), add(add(p, u, r * 1.2), n, r * 1.2), add(add(p, u, -r * 1.2), n, r * 1.2)];
+      return { body: <g><polygon points={pointsAttr(q)} fill="#FFFFFF" stroke={INK} strokeWidth={sw} />{line(q[0], q[2], sw * 0.7)}{line(q[1], q[3], sw * 0.7)}{circle(p, r * 0.5)}</g>, tagAt: add(add(p, n, r * 1.6), u, r * 1.9) };
+    }
+    case "ceiling_fan":
+      return { body: <g>{[n, u, { x: -n.x, y: -n.y }, { x: -u.x, y: -u.y }].map((d, i) => {
+        const e = i % 2 ? n : u;
+        return <polygon key={i} points={pointsAttr([p, add(add(p, d, r * 2.2), e, r * 0.5), add(add(p, d, r * 2.2), e, -r * 0.5)])} fill="#FFFFFF" stroke={INK} strokeWidth={sw} />;
+      })}{circle(p, r * 0.5)}</g>, tagAt: add(add(p, n, r * 1.8), u, r * 1.8) };
+    case "tub_faucet": {
+      const q = [add(add(p, u, -r), n, -r), add(add(p, u, r), n, -r), add(add(p, u, r), n, r), add(add(p, u, -r), n, r)];
+      return { body: <g><polygon points={pointsAttr(q)} fill="#FFFFFF" stroke={INK} strokeWidth={sw} />{circle(p, r * 0.6)}{line(add(p, n, -r * 0.6), add(p, n, r * 0.6), sw * 0.7)}{line(add(p, u, -r * 0.6), add(p, u, r * 0.6), sw * 0.7)}</g>, tagAt: add(add(p, n, r * 1.4), u, r * 1.9) };
+    }
+    case "drain":
+      return { body: <g>{circle(p, r * 0.75)}{line(add(p, u, -r * 0.75), add(p, u, r * 0.75), sw * 0.7)}{line(add(p, n, -r * 0.75), add(p, n, r * 0.75), sw * 0.7)}</g>, tagAt: add(add(p, n, r * 0.9), u, r * 1.6) };
+    case "shower_valve": {
+      const k = add(p, n, r * 1.3);
+      return { body: <g>{line(p, add(k, n, -r * 0.7))}{circle(k, r * 0.7)}{line(k, add(k, n, r * 1.2), sw * 1.4)}</g>, tagAt: add(add(k, n, r * 1.2), u, r * 1.3) };
+    }
+    case "shower_head": {
+      const k = add(p, n, r * 1.8);
+      return { body: <g>{line(p, k)}<polygon points={pointsAttr([k, add(add(k, n, r * 0.9), u, r * 0.9), add(add(k, n, r * 0.9), u, -r * 0.9)])} fill="#FFFFFF" stroke={INK} strokeWidth={sw} /></g>, tagAt: add(add(k, n, r * 1.8), u, 0) };
+    }
     case "register": {
       const q = [add(add(p, u, -r * 1.6), n, -r * 0.7), add(add(p, u, r * 1.6), n, -r * 0.7), add(add(p, u, r * 1.6), n, r * 0.7), add(add(p, u, -r * 1.6), n, r * 0.7)];
       return { body: <g><polygon points={pointsAttr(q)} fill="#FFFFFF" stroke={INK} strokeWidth={sw} />{[-0.8, 0, 0.8].map((k, i) => <g key={i}>{line(add(add(p, u, r * k), n, -r * 0.7), add(add(p, u, r * k), n, r * 0.7), sw * 0.7)}</g>)}</g>, tagAt: add(p, n, r * 1.5) };
@@ -144,8 +167,21 @@ export function MepLayer({ design, items, selectedId, onDown, fs }: {
           const a = pts[i];
           const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
           const len = Math.hypot(b.x - a.x, b.y - a.y) || 1;
-          const bow = Math.min(len * 0.22, 24);
-          const cx = mx - ((b.y - a.y) / len) * bow, cy = my + ((b.x - a.x) / len) * bow;
+          // bowed around anything else on the plan: a line through a symbol reads as if it were switched too
+          const others = items.filter((m) => m.id !== sw.id).map((m) => mepCenter(design, m)).filter((o) => Math.hypot(o.x - a.x, o.y - a.y) > 0.5 && Math.hypot(o.x - b.x, o.y - b.y) > 0.5);
+          const curve = (k: number) => {
+            const bow = Math.sign(k) * Math.min(len * Math.abs(k), Math.abs(k) * 110);
+            const cx = mx - ((b.y - a.y) / len) * bow, cy = my + ((b.x - a.x) / len) * bow;
+            let gap = Infinity;
+            for (let t = 0.1; t < 0.95; t += 0.05) {
+              const x = (1 - t) ** 2 * a.x + 2 * t * (1 - t) * cx + t * t * b.x, y = (1 - t) ** 2 * a.y + 2 * t * (1 - t) * cy + t * t * b.y;
+              if (!insideRoom(design.room, { x, y })) gap = -1;
+              for (const o of others) gap = Math.min(gap, Math.hypot(o.x - x, o.y - y));
+            }
+            return { cx, cy, gap };
+          };
+          const tries = [0.22, -0.22, 0.4, -0.4, 0.6, -0.6].map(curve);
+          const { cx, cy } = tries.find((c) => c.gap >= r * 2) ?? tries.reduce((m, c) => (c.gap > m.gap ? c : m));
           return `M ${a.x} ${a.y} Q ${cx} ${cy} ${b.x} ${b.y}`;
         }).join(" ");
         return <path key={`sl-${sw.id}`} d={d} fill="none" stroke={INK} strokeWidth={r * 0.17} strokeDasharray={`${r * 2.2} ${r * 0.7} ${r * 0.25} ${r * 0.7}`} />;
@@ -154,14 +190,14 @@ export function MepLayer({ design, items, selectedId, onDown, fs }: {
         const pos = mepPoint(design, m);
         const dirs = pos.n && pos.u ? { n: pos.n, u: pos.u } : nearestWallDirs(design, pos.p);
         const g = mepGlyph(m.kind, pos.p, dirs.n, dirs.u, r, { length: m.length, tag: m.tag });
-        const showTag = m.kind !== "recessed" && (m.tag || m.kind === "exhaust");
+        const showTag = (m.kind !== "recessed" && (m.tag || m.kind === "exhaust")) || m.existing;
         const sel = selectedId === m.id;
         return (
           <g key={m.id} onPointerDown={onDown ? (e) => { e.stopPropagation(); onDown(e, m.id); } : undefined} style={{ cursor: onDown ? "grab" : undefined }}>
             {g.body}
             {showTag && (
               <text x={g.tagAt.x} y={g.tagAt.y + fs * 0.3} fontSize={fs * 0.8} textAnchor="middle" fill={INK} stroke="#FFFFFF" strokeWidth={fs * 0.2} paintOrder="stroke">
-                {m.kind === "exhaust" ? "EXH" : m.tag}
+                {[m.kind === "exhaust" ? "EXH" : m.kind === "recessed" ? "" : m.tag, m.existing ? "(E)" : ""].filter(Boolean).join(" ")}
               </text>
             )}
             {sel && <circle cx={mepCenter(design, m).x} cy={mepCenter(design, m).y} r={r * 2.4} fill="none" stroke="#D03238" strokeWidth={0.8} />}

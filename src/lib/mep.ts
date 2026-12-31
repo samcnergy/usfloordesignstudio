@@ -14,6 +14,8 @@ import { islandRect, roomShape, runFrame, pointOn, insideRoom, type Vec } from "
 import { BASE_TOP, COUNTER_STYLES } from "./plan";
 import type { DesignData, PlacedItem } from "./types";
 import { liveOpenings } from "./types";
+import { hasShower, isBath, showerInside, showerOf, sinkCenter, tubFaucetAt } from "./bath";
+import { isFreestandingTub } from "./fixtures";
 
 export type MepGroup = "mechanical" | "electrical" | "lighting" | "plumbing";
 export type Mount = "wall" | "ceiling" | "floor" | "cabinet";
@@ -37,7 +39,13 @@ export type MepKind =
   | "exhaust" // hood exhaust duct, with its direction
   | "thermostat"
   | "register"
-  | "smoke";
+  | "smoke"
+  | "vent_fan" // bathroom exhaust fan, ducted outdoors
+  | "shower_valve"
+  | "shower_head"
+  | "drain" // toilet, sink, tub and shower drains
+  | "tub_faucet" // a tub faucet rising from the floor
+  | "ceiling_fan";
 
 export interface MepKindInfo {
   name: string;
@@ -50,6 +58,8 @@ export interface MepKindInfo {
 export const MEP_KINDS: Record<MepKind, MepKindInfo> = {
   exhaust: { name: "Exhaust duct", group: "mechanical", mount: "ceiling", schedule: "mep" },
   thermostat: { name: "Thermostat", group: "mechanical", mount: "wall", schedule: "mep" },
+  vent_fan: { name: "Bathroom exhaust fan", group: "mechanical", mount: "ceiling", schedule: "mep" },
+  ceiling_fan: { name: "Ceiling fan", group: "mechanical", mount: "ceiling", schedule: "mep" },
   register: { name: "Supply register", group: "mechanical", mount: "floor", schedule: "mep" },
   duplex: { name: "120V duplex receptacle", group: "electrical", mount: "wall", schedule: "mep" },
   duplex_switched: { name: "120V duplex receptacle, switched", group: "electrical", mount: "wall", schedule: "mep" },
@@ -61,11 +71,15 @@ export const MEP_KINDS: Record<MepKind, MepKindInfo> = {
   recessed: { name: "Recessed light", group: "lighting", mount: "ceiling", schedule: "lighting" },
   pendant: { name: "Pendant light", group: "lighting", mount: "ceiling", schedule: "lighting" },
   ceiling_light: { name: "Ceiling light", group: "lighting", mount: "ceiling", schedule: "lighting" },
-  sconce: { name: "Wall light", group: "lighting", mount: "wall", schedule: "lighting" },
+  sconce: { name: "Wall sconce", group: "lighting", mount: "wall", schedule: "lighting" },
   undercabinet: { name: "Under-cabinet light", group: "lighting", mount: "wall", schedule: "lighting" },
   switch: { name: "Light switch", group: "lighting", mount: "wall", schedule: "lighting" },
   disposal: { name: "Garbage disposal", group: "plumbing", mount: "cabinet", schedule: "mep" },
   supply_valve: { name: "Water supply valve", group: "plumbing", mount: "wall", schedule: "mep" },
+  shower_valve: { name: "Shower or tub valve", group: "plumbing", mount: "wall", schedule: "mep" },
+  shower_head: { name: "Shower head", group: "plumbing", mount: "wall", schedule: "mep" },
+  tub_faucet: { name: "Floor-mounted tub faucet", group: "plumbing", mount: "floor", schedule: "mep" },
+  drain: { name: "Drain", group: "plumbing", mount: "floor", schedule: "mep" },
   gas_valve: { name: "Gas shut-off valve", group: "plumbing", mount: "wall", schedule: "mep" },
 };
 
@@ -79,7 +93,7 @@ export const GROUP_NAME: Record<MepGroup, string> = {
 
 /** What the tags next to a symbol mean (the book's type designations). */
 export const TAG_MEANING: Record<string, string> = {
-  GFCI: "ground fault protected, at the counter",
+  GFCI: "ground fault protected",
   DW: "dishwasher",
   GD: "garbage disposal",
   R: "refrigerator",
@@ -87,7 +101,16 @@ export const TAG_MEANING: Record<string, string> = {
   RA: "range",
   HV: "hood vent",
   DM: "dimmer",
-  "3": "3-way",
+  "3": "3-way, two switches for the same lights",
+  WP: "weatherproof cover",
+  SK: "kitchen sink",
+  WC: "toilet",
+  LAV: "bathroom sink",
+  SH: "shower",
+  TUB: "tub",
+  EF: "exhaust fan",
+  R2: "rated for a wet location",
+  V1: "over the mirror",
 };
 
 export interface MepItem {
@@ -108,6 +131,8 @@ export interface MepItem {
   controls?: string[];
   /** Exhaust: which way the duct runs, in plain words. */
   note?: string;
+  /** Already there and staying; everything else on the plan is new work. Printed as (E). */
+  existing?: boolean;
   auto?: boolean;
 }
 
@@ -176,6 +201,7 @@ export function counterOutlets(a: number, b: number, avoid: [number, number][]):
 
 /** Proposes the whole MEP plan for the kitchen as drawn. Replaces what was proposed before; keeps pieces added by hand. */
 export function layoutMep(design: DesignData, makeId: () => string): { mep: MepData; notes: string[] } {
+  if (isBath(design)) return layoutBathMep(design, makeId);
   const prev = mepOf(design);
   const keep = prev.items.filter((m) => !m.auto);
   const items: MepItem[] = [];
@@ -201,6 +227,9 @@ export function layoutMep(design: DesignData, makeId: () => string): { mep: MepD
     for (const it of here) {
       const c = it.offset + it.width / 2;
       if (it.style === "sink_base") {
+        onWall(w.id, c + 4, "supply_valve", "SK", "In the sink base, hot and cold");
+        const dr = pointOn(w, c - 5, 3);
+        add({ kind: "drain", tag: "SK", aff: "In the wall, in the sink base", x: dr.x, y: dr.y });
         const dw = here.find((d) => d.style === "dishwasher" && Math.abs(d.offset - (it.offset + it.width)) < 1 || d.style === "dishwasher" && Math.abs(d.offset + d.width - it.offset) < 1);
         if (dw) onWall(w.id, c + (dw.offset > it.offset ? it.width / 4 : -it.width / 4), "duplex", "DW", "In the sink base");
         if (prev.disposal) {
@@ -304,10 +333,171 @@ export function layoutMep(design: DesignData, makeId: () => string): { mep: MepD
       const sw = onWall(at.wall, at.s + at.step * k++, "switch", tag, `48" AFF`);
       sw.controls = group.map((g) => g.id);
     }
+    if (cans.length) addSecondDoorSwitch(design, items.find((m) => m.kind === "switch" && m.controls?.includes(cans[0].id)), add, notes);
   }
 
   notes.unshift(`Laid out ${items.filter((m) => MEP_KINDS[m.kind].group === "electrical").length} outlets and connections, ${cans.length + pendants.length + under.length} lights and ${items.filter((m) => m.kind === "switch").length} switches.`);
   return { mep: { ...prev, items: [...keep, ...items] }, notes };
+}
+
+/** Keeps the outlets and wall lights off the switches and off each other, so every symbol on the plan can be read. */
+function spreadOnWalls(design: DesignData, items: MepItem[]) {
+  const power = items.filter((m) => m.wall && MEP_KINDS[m.kind].group !== "plumbing");
+  const placed = power.filter((m) => m.kind === "switch");
+  const doors = liveOpenings(design);
+  for (const m of power.filter((x) => x.kind !== "switch").sort((a, b) => Number(b.kind === "sconce") - Number(a.kind === "sconce"))) {
+    const len = runFrame(design, m.wall!)?.length ?? 0;
+    const ok = (s: number) => s >= 3 && s <= len - 3 && !doors.some((o) => o.wall === m.wall && s > o.offset - 2 && s < o.offset + o.width + 2)
+      && placed.every((o) => o.wall !== m.wall || Math.abs(o.offset - s) >= 7);
+    for (let d = 0; d <= 24; d += 1) {
+      const s = [m.offset + d, m.offset - d].find(ok);
+      if (s !== undefined) {
+        m.offset = s;
+        break;
+      }
+    }
+    placed.push(m);
+  }
+}
+
+/** With two doors, the main lights work from both: 3-way switches, one beside each door. */
+function addSecondDoorSwitch(design: DesignData, first: MepItem | undefined, add: (m: Partial<MepItem> & Pick<MepItem, "kind" | "tag" | "aff">) => MepItem, notes: string[]) {
+  const spot = first && switchSpot(design, 1);
+  if (!first || !spot) return;
+  first.tag = "3";
+  add({ kind: "switch", tag: "3", aff: first.aff, wall: spot.wall, offset: spot.s }).controls = [...(first.controls ?? [])];
+  notes.push("The room has two doors, so the main lights got 3-way switches, one beside each door.");
+}
+
+/** Where the light switches go: beside the entry door, on the latch side. */
+function switchSpot(design: DesignData, nth = 0): { wall: string; s: number; step: number; found: boolean } | null {
+  const door = liveOpenings(design).filter((o) => o.type === "door")[nth];
+  if (!door && nth) return null;
+  const f = door && runFrame(design, door.wall);
+  if (door && f) {
+    const right = door.offset + door.width + 5.5;
+    const left = door.offset - 5.5;
+    // the latch side when there is wall there, else the hinge side
+    const useRight = door.hinge === "left" ? right < f.length - 1 : left < 1;
+    return { wall: door.wall, s: Math.max(2, Math.min(f.length - 2, useRight ? right : left)), step: useRight ? 7 : -7, found: true };
+  }
+  const w = roomShape(design.room).walls.find((x) => !x.open);
+  return w ? { wall: w.id, s: 6, step: 7, found: false } : null;
+}
+
+/**
+ * The plan for a bathroom or a shower: a GFCI outlet within 36" of each sink (CEC 210.52(D)), the
+ * water and drains, the shower's valve and head, a light over each mirror or sink, a wet-rated light
+ * in the shower, a ceiling light, the exhaust fan and the switches.
+ */
+function layoutBathMep(design: DesignData, makeId: () => string): { mep: MepData; notes: string[] } {
+  const prev = mepOf(design);
+  const items: MepItem[] = [];
+  const notes: string[] = [];
+  const add = (m: Partial<MepItem> & Pick<MepItem, "kind" | "tag" | "aff">) => {
+    const it: MepItem = { id: makeId(), wall: null, offset: 0, x: 0, y: 0, auto: true, ...m };
+    items.push(it);
+    return it;
+  };
+  const shape = roomShape(design.room);
+  const vanityLights: MepItem[] = [];
+  const cans: MepItem[] = [];
+  for (const it of design.items) {
+    const f = runFrame(design, it.run);
+    if (!f) continue;
+    const wall = f.kind === "wall" ? f.id : null;
+    const c = it.offset + it.width / 2;
+    const at = (s: number, t: number) => pointOn(f, s, t);
+    const sink = sinkCenter(it);
+    if (sink !== null && wall) {
+      // beside the bowl, over the counter: on the vanity's roomier side
+      const right = it.offset + it.width - sink >= sink - it.offset;
+      const s = right ? Math.min(f.length - 3, sink + 14) : Math.max(3, sink - 14);
+      add({ kind: "duplex", tag: "GFCI", aff: "Over the counter, within 36\" of the sink", wall, offset: s });
+      add({ kind: "supply_valve", tag: "LAV", aff: "Under the sink, hot and cold", wall, offset: sink });
+      const dr = at(sink, it.depth * 0.55);
+      add({ kind: "drain", tag: "LAV", aff: "Trap under the sink", x: dr.x, y: dr.y });
+      vanityLights.push(add({ kind: "sconce", tag: "V1", aff: `${Math.min(80, design.room.ceiling - 10)}" AFF, over the mirror`, wall, offset: sink }));
+    }
+    if (it.style === "toilet") {
+      if (wall) add({ kind: "supply_valve", tag: "WC", aff: "Beside the toilet, near the floor", wall, offset: Math.max(1, c - 8) });
+      const p = at(c, 12);
+      add({ kind: "drain", tag: "WC", aff: "Floor flange; set the rough-in from the toilet's spec sheet", x: p.x, y: p.y });
+    }
+    if (it.style === "bathtub") {
+      const p = at(isFreestandingTub(it) ? c : it.shower?.plumbing === "right" ? it.offset + it.width - 8 : it.offset + 8, it.depth / 2);
+      add({ kind: "drain", tag: "TUB", aff: "Tub drain and overflow", x: p.x, y: p.y });
+      const fc = tubFaucetAt(it);
+      if (fc) {
+        const q = at(fc.s, fc.t);
+        if (fc.mount === "wall" && wall) add({ kind: "shower_valve", tag: "TUB", aff: "Wall-mounted tub faucet, per its spec sheet", wall, offset: c });
+        else add({ kind: "tub_faucet", tag: "TUB", aff: fc.mount === "floor" ? "Hot and cold up through the floor; rough-in per its spec sheet" : "On the tub deck, hot and cold below", x: q.x, y: q.y });
+      }
+    }
+    if (hasShower(it)) {
+      const sp = showerOf(it);
+      const r = showerInside(design, it);
+      const mid = at(it.offset + (r.s0 + r.s1) / 2, it.depth / 2);
+      if (it.style === "shower") {
+        const p = sp.drain === "linear" ? at(it.offset + (r.s0 + r.s1) / 2, 3) : mid;
+        add({ kind: "drain", tag: "SH", aff: sp.drain === "linear" ? "Linear drain" : "Shower drain", x: p.x, y: p.y });
+      }
+      // the valve and head stand on the plumbing wall: this wall, or the room wall at that end
+      const i = shape.walls.findIndex((w) => w.id === it.run);
+      let on: { wall: string; s: number } | null = null;
+      if (i >= 0) {
+        const n = shape.walls.length;
+        if (sp.plumbing === "back") on = { wall: shape.walls[i].id, s: c };
+        else if (sp.plumbing === "left" && it.offset < 1 && !shape.walls[(i + n - 1) % n].open) on = { wall: shape.walls[(i + n - 1) % n].id, s: shape.walls[(i + n - 1) % n].length - it.depth / 2 };
+        else if (sp.plumbing === "right" && it.offset + it.width > shape.walls[i].length - 1 && !shape.walls[(i + 1) % n].open) on = { wall: shape.walls[(i + 1) % n].id, s: it.depth / 2 };
+      }
+      if (on) {
+        add({ kind: "shower_valve", tag: "SH", aff: `${sp.valveHeight}" AFF`, wall: on.wall, offset: on.s - 9 });
+        add({ kind: "shower_head", tag: "SH", aff: `${sp.headHeight}" AFF${sp.handShower ? ", with a hand shower" : ""}`, wall: on.wall, offset: on.s + 9 });
+      } else notes.push("The shower's plumbing wall is not a wall of the room, so its valve and head are on the shower drawings only.");
+      const l = at(it.offset + (r.s0 + r.s1) / 2, it.depth * (it.style === "shower" ? 0.3 : 0.5));
+      cans.push(add({ kind: "recessed", tag: "R2", aff: "Ceiling, over the shower", x: l.x, y: l.y }));
+    }
+  }
+
+  // the open floor: a light in the middle of it, and the fan beside
+  const B = shape.bounds;
+  const T = design.room.wallThickness;
+  const quads = design.items.filter((i) => i.style === "shower" || i.style === "bathtub").map((i) => ({ i, f: runFrame(design, i.run)! }));
+  const over = (p: Vec) => quads.some(({ i, f }) => {
+    const s = (p.x - f.origin.x) * f.u.x + (p.y - f.origin.y) * f.u.y;
+    const t = (p.x - f.origin.x) * f.n.x + (p.y - f.origin.y) * f.n.y;
+    return s > i.offset - 4 && s < i.offset + i.width + 4 && t > -4 && t < i.depth + 4;
+  });
+  const open: Vec[] = [];
+  for (let x = B.x0 + T + 9; x < B.x1 - T - 8; x += 3) for (let y = B.y0 + T + 9; y < B.y1 - T - 8; y += 3) if (insideRoom(design.room, { x, y }) && !over({ x, y })) open.push({ x, y });
+  let fan: MepItem | null = null;
+  let ceiling: MepItem | null = null;
+  if (open.length) {
+    const m = { x: open.reduce((n, p) => n + p.x, 0) / open.length, y: open.reduce((n, p) => n + p.y, 0) / open.length };
+    const near = (q: Vec, not?: Vec) => open.filter((p) => !not || Math.hypot(p.x - not.x, p.y - not.y) >= 18).sort((a, b) => Math.hypot(a.x - q.x, a.y - q.y) - Math.hypot(b.x - q.x, b.y - q.y))[0];
+    const p = near(m);
+    ceiling = add({ kind: "recessed", tag: "R1", aff: "Ceiling", x: p.x, y: p.y });
+    const wet = quads[0] ? pointOn(quads[0].f, quads[0].i.offset + quads[0].i.width / 2, quads[0].i.depth / 2) : m;
+    const q = near(wet, p) ?? p;
+    fan = add({ kind: "vent_fan", tag: "EF", aff: "Ceiling, ducted outdoors", x: q.x, y: q.y });
+  }
+  const spot = switchSpot(design);
+  if (spot) {
+    if (!spot.found) notes.push("There is no door on the plan, so the switches were put at the end of a wall. Move them where they belong.");
+    let k = 0;
+    const groups: [MepItem[], string][] = [[[...(ceiling ? [ceiling] : []), ...cans], ""], [vanityLights, "DM"], [fan ? [fan] : [], "EF"]];
+    for (const [group, tag] of groups) {
+      if (!group.length) continue;
+      const sw = add({ kind: "switch", tag, aff: `48" AFF`, wall: spot.wall, offset: spot.s + spot.step * k++ });
+      sw.controls = group.map((g) => g.id);
+    }
+    addSecondDoorSwitch(design, items.find((m) => m.kind === "switch" && m.tag === "" && m.controls?.length), add, notes);
+  }
+  spreadOnWalls(design, items);
+  const count = (g: MepGroup) => items.filter((m) => MEP_KINDS[m.kind].group === g && m.kind !== "switch").length;
+  notes.unshift(`Laid out ${count("electrical")} outlet${count("electrical") === 1 ? "" : "s"}, ${count("lighting")} lights, the fan, and the water and drains.`);
+  return { mep: { ...prev, items: [...prev.items.filter((m) => !m.auto), ...items] }, notes };
 }
 
 /** A piece added by hand from the palette: on the chosen wall, or in the middle of the room. */
@@ -326,6 +516,18 @@ export function newMepItem(design: DesignData, kind: MepKind, wall: string | nul
     return { id: makeId(), kind, tag, wall: w.id, offset: s, x: 0, y: 0, aff, length: kind === "undercabinet" ? 30 : undefined };
   }
   return { id: makeId(), kind, tag, wall: null, offset: 0, x: center.x, y: center.y, aff };
+}
+
+/** The other half of a 3-way pair: a second switch for the same lights, on another wall when there is one. Both are marked 3-way. */
+export function addThreeWay(design: DesignData, sw: MepItem, makeId: () => string): { mep: MepData; id: string } {
+  const mep = mepOf(design);
+  const walls = roomShape(design.room).walls.filter((w) => !w.open);
+  const door = liveOpenings(design).find((o) => o.type === "door" && o.wall !== sw.wall);
+  const wall = walls.find((w) => w.id === door?.wall) ?? walls.find((w) => w.id !== sw.wall) ?? walls[0];
+  const id = makeId();
+  const made: MepItem = { ...newMepItem(design, "switch", wall?.id ?? sw.wall, () => id), tag: "3", aff: sw.aff, controls: [...(sw.controls ?? [])] };
+  if (door) made.offset = Math.max(2, Math.min(wall.length - 2, door.hinge === "left" ? door.offset + door.width + 5.5 : door.offset - 5.5));
+  return { id, mep: { ...mep, items: [...mep.items.map((m) => (m.id === sw.id ? { ...m, tag: "3" } : m)), made] } };
 }
 
 /** Moves a piece: wall pieces slide along (and can change to) the nearest wall; the rest move freely. */

@@ -5,7 +5,8 @@
 // z is height from the floor; Y(z) converts to SVG coordinates.
 
 import type { ReactNode } from "react";
-import type { DoorStyle, PlacedItem } from "@/lib/types";
+import type { DesignData, DoorStyle, PlacedItem } from "@/lib/types";
+import { FixtureFront } from "./FixtureArt";
 import type { Paint } from "./paint";
 
 const REVEAL = 0.25;
@@ -432,12 +433,14 @@ export function HoodShape({ x, w, z0, h, Y }: { x: number; w: number; z0: number
 }
 
 /** swing: the dashed door-swing marks of a front view; the 3D view leaves them off. */
-export function CabinetFront({ item, paint, Y, swing = true }: { item: PlacedItem; paint: Paint; Y: (z: number) => number; swing?: boolean }) {
+export function CabinetFront({ item, paint, Y, swing = true, design }: { item: PlacedItem; paint: Paint; Y: (z: number) => number; swing?: boolean; design?: DesignData }) {
   const ox = item.offset;
   const z0 = item.mountHeight;
   const ZY = (z: number) => Y(z0 + z); // local z to svg y
 
   if (item.style === "hood") return <HoodShape x={ox} w={item.width} z0={z0} h={item.height} Y={Y} />;
+
+  if (item.category === "fixture") return <FixtureFront item={item} design={design} Y={Y} />;
 
   const { faces, extras, toe } = frontFaces(item);
   const hasToe = toe && z0 === 0;

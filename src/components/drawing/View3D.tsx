@@ -21,6 +21,8 @@ import { isWall, pointOn, roomShape, runFrame, type RunFrame, type Vec } from "@
 import { atTop, cabinetTop } from "@/lib/place";
 import { CabinetFront } from "./CabinetFront";
 import { BASE_TOP, OpeningFront, counterRuns, mergeSpans } from "./ElevationView";
+import { BasinTop, ShowerFloor, ShowerFrontGlass, ShowerWallArt, TubTop } from "./FixtureArt";
+import { BUILT_WALL, CURB_H, CURB_W, SEAT_HEIGHT, hasShower, isFreestandingTub, seatRect, showerFront, showerOf, showerSides, sinkCenter, tiledWalls, tubFaucetAt } from "@/lib/bath";
 import { PaintDefs, counterPaint, finishPaint } from "./paint";
 
 export interface Camera3D {
@@ -36,7 +38,7 @@ export const DEFAULT_CAMERA: Camera3D = { turn: 35, tilt: 30, look: "line" };
 
 type V3 = { x: number; y: number; z: number };
 interface Plane { o: V3; a: V3; b: V3 }
-interface Face { pts: V3[]; fill: string; detail?: { plane: Plane; node: ReactNode } }
+interface Face { pts: V3[]; fill: string; /** Only its detail is drawn, seen from either side. */ bare?: boolean; /** Which way it faces, for a face on its own; a solid works it out. */ out?: V3; detail?: { plane: Plane; node: ReactNode } }
 interface Solid { key: string; faces: Face[]; after?: V3[][]; axes: Vec[] }
 
 const sub = (p: V3, q: V3): V3 => ({ x: p.x - q.x, y: p.y - q.y, z: p.z - q.z });
@@ -79,6 +81,128 @@ function boxFaces(frame: RunFrame, s0: number, s1: number, t0: number, t1: numbe
 const frontPlane = (frame: RunFrame, t: number): Plane => ({ o: flat(pointOn(frame, 0, t)), a: flat(frame.u), b: { x: 0, y: 0, z: -1 } });
 /** A level plane at height z: local x is s along the run, local y is t into the room. */
 const topPlane = (frame: RunFrame, z: number): Plane => ({ o: flat(pointOn(frame, 0, 0), z), a: flat(frame.u), b: flat(frame.n) });
+
+/** An upright solid on any outline that bulges outward (a toilet bowl, a freestanding tub), `foot` narrower at the bottom. */
+function prism(frame: RunFrame, pts: [number, number][], z0: number, z1: number, fill: string, foot = 1): Face[] {
+  const cs = pts.reduce((n, p) => n + p[0], 0) / pts.length;
+  const ct = pts.reduce((n, p) => n + p[1], 0) / pts.length;
+  const top = pts.map(([s, t]) => flat(pointOn(frame, s, t), z1));
+  const low = pts.map(([s, t]) => flat(pointOn(frame, cs + (s - cs) * foot, ct + (t - ct) * foot), z0));
+  return [
+    ...pts.map((_, i) => { const j = (i + 1) % pts.length; return { pts: [low[i], low[j], top[j], top[i]], fill }; }),
+    { pts: top, fill },
+  ];
+}
+const oval = (cs: number, ct: number, rs: number, rt: number, n = 12): [number, number][] =>
+  Array.from({ length: n }, (_, i) => [cs + rs * Math.cos((2 * Math.PI * (i + 0.5)) / n), ct + rt * Math.sin((2 * Math.PI * (i + 0.5)) / n)]);
+
+/** A bathroom fixture as solids. */
+function fixtureSolids(design: DesignData, it: PlacedItem, frame: RunFrame, color: boolean): Solid[] {
+  const axes = [frame.u, frame.n];
+  const s0 = it.offset;
+  const s1 = it.offset + it.width;
+  const c = (s0 + s1) / 2;
+  const D = it.depth;
+  const white = color ? "#F6F6F4" : "#FFFFFF";
+  const out: Solid[] = [];
+  const put = (key: string, faces: Face[]) => out.push({ key: `${key}-${it.id}`, axes, faces });
+  const at = (plane: Plane, node: ReactNode, x: number) => ({ plane, node: <g transform={`translate(${x} 0)`}>{node}</g> });
+
+  if (it.style === "toilet") {
+    const bowl = (D - 8.5) / 2;
+    put("tank", boxFaces(frame, c - 9, c + 9, 0.5, 8, 16, it.height, white));
+    put("foot", boxFaces(frame, c - 4.5, c + 4.5, 2, D - 6, 0, 10, white));
+    put("bowl", prism(frame, oval(c, 8.5 + bowl, 7.5, bowl), 10, 16.5, white, 0.7));
+    return out;
+  }
+  if (it.style === "pedestal_sink") {
+    put("column", boxFaces(frame, c - 3.5, c + 3.5, 2, 9, 0, it.height - 6, white));
+    const f = boxFaces(frame, s0, s1, 0, D, it.height - 6, it.height, white);
+    f[4].detail = { plane: topPlane(frame, it.height), node: <BasinTop x={c} depth={D} w={0.3} /> };
+    put("basin", f);
+    return out;
+  }
+  if (it.style === "mirror") {
+    const f = boxFaces(frame, s0, s1, 0, D, it.mountHeight, it.mountHeight + it.height, color ? "#DDE8EC" : "#FFFFFF");
+    f[0].detail = { plane: frontPlane(frame, D), node: <rect x={s0 + 1.5} y={-(it.mountHeight + it.height - 1.5)} width={it.width - 3} height={it.height - 3} fill="none" stroke={LINE} strokeWidth={0.2} /> };
+    // seen from the room only: on a wall turned away from us, the wall is not drawn and neither is this
+    put("mirror", [{ ...f[0], out: flat(frame.n) }]);
+    return out;
+  }
+  const sp = showerOf(it);
+  if (it.style === "bathtub") {
+    const free = isFreestandingTub(it);
+    if (free) {
+      put("tub", prism(frame, oval(c, D / 2, it.width / 2, D / 2, 20), 0, it.height, white, 0.8));
+      const f = out[0].faces;
+      f[f.length - 1].detail = { plane: topPlane(frame, it.height), node: <ellipse cx={c} cy={D / 2} rx={it.width / 2 - 2.5} ry={D / 2 - 2.5} fill="none" stroke={LINE} strokeWidth={0.3} /> };
+    } else {
+      const f = boxFaces(frame, s0, s1, 0, D, 0, it.height, white);
+      f[4].detail = { plane: topPlane(frame, it.height), node: <TubTop x={s0} y={0} w={it.width} d={D} drain={it.shower?.plumbing === "right" ? "right" : "left"} free={false} /> };
+      put("tub", f);
+    }
+  }
+  const fc = tubFaucetAt(it);
+  if (fc) {
+    const z0 = fc.mount === "floor" ? 0 : it.height;
+    const top = fc.mount === "floor" ? it.height + 12 : it.height + 6;
+    const steel = color ? "#A9ADB0" : "#FFFFFF";
+    const cx = c - fc.s, cy = D / 2 - fc.t;
+    const along = Math.abs(cx) > Math.abs(cy);
+    const q = 8 * Math.sign(along ? cx : cy);
+    put("faucet", boxFaces(frame, fc.s - 0.8, fc.s + 0.8, Math.max(0, fc.t - 0.8), fc.t + 0.8, z0, top, steel));
+    put("spout", along
+      ? boxFaces(frame, Math.min(fc.s, fc.s + q), Math.max(fc.s, fc.s + q), fc.t - 0.8, fc.t + 0.8, top, top + 1.4, steel)
+      : boxFaces(frame, fc.s - 0.8, fc.s + 0.8, Math.min(fc.t, fc.t + q), Math.max(fc.t, fc.t + q), top, top + 1.4, steel));
+  }
+  if (!hasShower(it)) return out;
+
+  // the tiled walls, a skin over the room's own walls, or the wall built for the shower
+  const sides = showerSides(design, it);
+  const base = it.style === "bathtub" ? it.height : 0;
+  const tile = color ? "#F1EFEA" : "#FFFFFF";
+  const wallArt = (wall: "back" | "left" | "right") => <ShowerWallArt design={design} item={it} wall={wall} Y={(z) => -z} fill={tile} />;
+  for (const w of tiledWalls(design, it)) {
+    if (w.wall === "back") {
+      const f = boxFaces(frame, s0, s1, 0, 0.4, base, w.z1, tile);
+      f[0].detail = at(frontPlane(frame, 0.4), wallArt("back"), s0);
+      put("tile-back", [{ ...f[0], out: flat(frame.n) }]);
+      continue;
+    }
+    const left = w.wall === "left";
+    const thick = sides[w.wall] === "wall" ? BUILT_WALL : 0.4;
+    const f = boxFaces(frame, left ? s0 : s1 - thick, left ? s0 + thick : s1, 0.4, D, base, w.z1, tile);
+    // facing the left wall, its left end is at the front of the shower
+    const s = left ? s0 + thick : s1 - thick;
+    const plane: Plane = left
+      ? { o: flat(pointOn(frame, s, D)), a: { x: -frame.n.x, y: -frame.n.y, z: 0 }, b: { x: 0, y: 0, z: -1 } }
+      : { o: flat(pointOn(frame, s, 0)), a: flat(frame.n), b: { x: 0, y: 0, z: -1 } };
+    f[left ? 3 : 2].detail = { plane, node: wallArt(w.wall) };
+    // tile on a wall of the room is only its face; a wall built for the shower is solid
+    put(`tile-${w.wall}`, sides[w.wall] === "room" ? [{ ...f[left ? 3 : 2], out: flat({ x: frame.u.x * (left ? 1 : -1), y: frame.u.y * (left ? 1 : -1) }) }] : f);
+  }
+  const gt = it.style === "shower" ? D - CURB_W / 2 : D - 2;
+  if (it.style === "shower") {
+    const front = D - (sp.curb ? CURB_W : 0);
+    const f = boxFaces(frame, s0 + 0.5, s1 - 0.5, 0.5, front, 0, 0.5, tile);
+    f[4].detail = at(topPlane(frame, 0.5), <ShowerFloor design={design} item={{ ...it, shower: { ...sp, seat: "none", curb: sp.curb } }} />, s0);
+    put("floor", f);
+    if (sp.curb) put("curb", boxFaces(frame, s0, s1, front, D, 0, CURB_H, tile));
+    const seat = seatRect(design, it);
+    if (seat) put("seat", boxFaces(frame, s0 + Math.max(0.5, seat.s0), s0 + Math.min(it.width - 0.5, seat.s1), 0.5, seat.t1, 0.5, SEAT_HEIGHT, tile));
+  }
+  // glass: outlines only, so the shower shows through it
+  const glass = color ? "rgba(190,214,222,0.28)" : "none";
+  const z0 = it.style === "bathtub" ? it.height : sp.curb ? CURB_H : 0.5;
+  const z1 = it.style === "bathtub" ? 78 : it.height;
+  if (sides.left === "glass") put("glass-l", boxFaces(frame, s0, s0 + 0.4, 0.5, gt - 0.3, z0, z1, glass));
+  if (sides.right === "glass") put("glass-r", boxFaces(frame, s1 - 0.4, s1, 0.5, gt - 0.3, z0, z1, glass));
+  const fr = showerFront(design, it);
+  const f = boxFaces(frame, s0 + fr.s0, s0 + fr.s1, gt - 0.2, gt + 0.2, z0, z1, "none");
+  f[0].detail = at(frontPlane(frame, gt + 0.2), <g fillOpacity={1}>{color && sp.entry !== "curtain" && <rect x={sp.entry === "open" && fr.fixed ? fr.fixed[0] : fr.s0} y={-z1} width={sp.entry === "open" ? (fr.fixed ? fr.fixed[1] - fr.fixed[0] : 0) : fr.s1 - fr.s0} height={z1 - z0} fill={glass} />}<ShowerFrontGlass design={design} item={it} Y={(z) => -z} /></g>, s0);
+  out.push({ key: `glass-f-${it.id}`, axes, faces: [{ ...f[0], bare: true }] });
+  return out;
+}
 
 const LINE = "#1A1D1F";
 const SW = 0.3;
@@ -159,6 +283,10 @@ function solids(design: DesignData, catalog: Catalog, look: Camera3D["look"], fa
     for (const it of items) {
       const paint = finishPaint(catalog, design, it);
       const fill = color ? paint.color : "#FFFFFF";
+      if (it.category === "fixture") {
+        parts.push(...fixtureSolids(design, it, frame, color));
+        continue;
+      }
       const z0 = it.mountHeight;
       const s0 = it.offset;
       const s1 = it.offset + it.width;
@@ -199,14 +327,15 @@ function solids(design: DesignData, catalog: Catalog, look: Camera3D["look"], fa
     const counter = color ? counterPaint(catalog, design).color : "#FFFFFF";
     counterRuns(items).forEach(([a, b], i) => {
       const under = items.filter((it) => it.mountHeight === 0 && it.offset < b && it.offset + it.width > a);
-      const depth = Math.max(24, ...under.map((it) => it.depth)) + 1;
+      const depth = Math.max(...under.map((it) => it.depth)) + 1;
       const z = BASE_TOP + thick;
       const f = boxFaces(frame, a, b, 0, depth, BASE_TOP, z, counter);
-      const sinks = under.filter((it) => it.style === "sink_base");
-      if (sinks.length) f[4].detail = { plane: topPlane(frame, z), node: <g>{sinks.map((s) => <SinkTop key={s.id} it={s} depth={depth} />)}</g> };
+      const sinks = under.filter((it) => it.style !== "pedestal_sink" && sinkCenter(it) !== null);
+      if (sinks.length) f[4].detail = { plane: topPlane(frame, z), node: <g>{sinks.map((s) => s.category === "vanity" ? <BasinTop key={s.id} x={sinkCenter(s)!} depth={depth} w={0.3} /> : <SinkTop key={s.id} it={s} depth={depth} />)}</g> };
       // the faucet behind each sink: up, over and down
       const after = sinks.map((s) => {
-        const c = s.offset + s.width / 2;
+        const c = sinkCenter(s)!;
+        if (s.category === "vanity") return [flat(pointOn(frame, c, 2.5), z), flat(pointOn(frame, c, 2.5), z + 6), flat(pointOn(frame, c, 7), z + 6), flat(pointOn(frame, c, 7), z + 5)];
         return [flat(pointOn(frame, c, 2), z), flat(pointOn(frame, c, 2), z + 13), flat(pointOn(frame, c, 7), z + 13), flat(pointOn(frame, c, 8), z + 9)];
       });
       parts.push({ key: `counter-${run}-${i}`, axes: [frame.u, frame.n], faces: f, after });
@@ -327,7 +456,8 @@ export function View3D({ design, catalog, cam, className }: { design: DesignData
           {s.faces.map((f, i) => {
             const centre = mean(s.faces.flatMap((g) => g.pts));
             const n0 = cross(sub(f.pts[1], f.pts[0]), sub(f.pts[2], f.pts[0]));
-            const n = dot(n0, sub(mean(f.pts), centre)) < 0 ? { x: -n0.x, y: -n0.y, z: -n0.z } : n0;
+            const n = f.out ? f.out : dot(n0, sub(mean(f.pts), centre)) < 0 ? { x: -n0.x, y: -n0.y, z: -n0.z } : n0;
+            if (f.bare) return f.detail ? <g key={i} transform={matrix(f.detail.plane)}>{f.detail.node}</g> : null;
             if (!c.faces(n)) return null;
             return (
               <g key={i}>

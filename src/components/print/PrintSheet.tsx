@@ -20,6 +20,8 @@ import { View3D, DEFAULT_CAMERA } from "@/components/drawing/View3D";
 import { allFrames, roomShape } from "@/lib/geometry";
 import { BASE_TOP, COUNTER_STYLES, doorReach } from "@/lib/plan";
 import { needsDemoPlan, newOpeningKeys } from "@/lib/demo";
+import { CURB_H, hasShower, isBath, showerFront, showerInside, showerOf, showerSides, showerSummary, tiledWalls } from "@/lib/bath";
+import { ShowerSheetPlan, ShowerWallDrawing } from "@/components/drawing/ShowerDrawings";
 import { CabinetSection, EdgeDetail, sectionRun } from "@/components/drawing/Details";
 import { GROUP_NAME, GROUP_ORDER, MEP_KINDS, TAG_MEANING, mepKey, mepOf, type MepItem, type MepSpec } from "@/lib/mep";
 import { MepLegendGlyph } from "@/components/drawing/MepSymbols";
@@ -195,11 +197,18 @@ export function PrintSheet({ record, catalog, paper = "tabloid" }: { record: Des
   const finish = catalog.finishes.find((f) => f.id === design.finishId) ?? catalog.finishes.find((f) => f.line_id === design.lineId);
   const line = catalog.lines.find((l) => l.id === (finish?.line_id ?? design.lineId));
   const maker = catalog.manufacturers.find((m) => m.id === line?.manufacturer_id);
+  const hasCabinets = design.items.some((i) => i.category !== "appliance" && i.category !== "fixture");
+  const hasWallCabs = design.items.some((i) => i.category === "wall");
+  const hasFixtures = design.items.some((i) => i.category === "fixture");
+  const listName = hasFixtures ? (hasCabinets ? "Cabinet and Fixture Schedule" : "Fixture Schedule") : "Cabinet Schedule";
   const planNotes = [
-    line || finish ? `Cabinets: ${[maker && maker.name !== "Generic" ? maker.name : null, line?.name, finish?.name].filter(Boolean).join(", ")}.` : null,
-    counter ? `Countertop: ${counter.name}, ${fmtIn(counter.thickness ?? 1.5)} thick.` : null,
-    (design.crown ?? 0) > 0 ? `Cabinet crown molding on the wall cabinets, ${fmtIn(design.crown)} high. Wall cabinets stop ${fmtIn(design.crown)} below the ceiling.` : "No cabinet crown molding. Wall cabinets run to the ceiling.",
-    "Toe kicks per the cabinet manufacturer, finished to match the cabinets.",
+    !hasCabinets && hasFixtures ? null : line || finish ? `Cabinets: ${[maker && maker.name !== "Generic" ? maker.name : null, line?.name, finish?.name].filter(Boolean).join(", ")}.` : null,
+    counter && (hasCounters || !hasFixtures) ? `Countertop: ${counter.name}, ${fmtIn(counter.thickness ?? 1.5)} thick.` : null,
+    isBath(design) && !hasWallCabs ? null : (design.crown ?? 0) > 0 ? `Cabinet crown molding on the wall cabinets, ${fmtIn(design.crown)} high. Wall cabinets stop ${fmtIn(design.crown)} below the ceiling.` : "No cabinet crown molding. Wall cabinets run to the ceiling.",
+    hasCabinets || !hasFixtures ? "Toe kicks per the cabinet manufacturer, finished to match the cabinets." : null,
+    // on Letter paper these stay on the schedule, where the notes have room
+    ...design.items.filter((i) => paper === "tabloid" && (i.style === "shower" || i.style === "bathtub")).map((i) => `${i.style === "shower" ? "Shower" : "Tub"}, ${fmtIn(i.width)} x ${fmtIn(i.depth)}: ${showerSummary(design, i).toLowerCase()}.`),
+    isBath(design) ? "Clearances shown to the 2025 California Plumbing Code: toilet 15\" from its center to a side wall or fixture, and 24\" clear in front of the toilet and each sink." : null,
     "The plan is cut at the ceiling. Base cabinets and anything else under the counter are hidden lines; the countertop, wall and tall cabinets are object lines.",
     doorNote(design),
     "Dimensions are from the finished wall surface. Doors and windows are dimensioned to the outside of the casing. Fixtures and appliances are located by centerlines.",
@@ -231,7 +240,7 @@ export function PrintSheet({ record, catalog, paper = "tabloid" }: { record: Des
           <PlanLegend section={!!cut} soffit={(design.soffits ?? []).length > 0} />
           <h4>Plan notes</h4>
           <ol>{planNotes.map((n, i) => <li key={i}>{n}</li>)}</ol>
-          <p className="ds-small">Cabinet codes are the manufacturer&apos;s order codes. See the cabinet schedule, {sheetId(1, 2)}.</p>
+          <p className="ds-small">Cabinet codes are the manufacturer&apos;s order codes. See the {listName.toLowerCase()}, {sheetId(1, 2)}.</p>
           <p className="ds-small">Elevation markers point at each wall drawn on sheets {sheetId(2, 1)}{elevationSheets.length > 1 ? ` to ${sheetId(2, elevationSheets.length)}` : ""}.</p>
         </aside>
       </div>
@@ -239,8 +248,8 @@ export function PrintSheet({ record, catalog, paper = "tabloid" }: { record: Des
   });
 
   schedulePages.forEach((rows, pi) => add({
-    id: sheetId(1, 2 + pi), title: schedulePages.length > 1 ? `Cabinet Schedule (${pi + 1} of ${schedulePages.length})` : "Cabinet Schedule", scale: "None",
-    body: <ScheduleTable rows={rows} empty={!schedule.length} />,
+    id: sheetId(1, 2 + pi), title: schedulePages.length > 1 ? `${listName} (${pi + 1} of ${schedulePages.length})` : listName, scale: "None",
+    body: <ScheduleTable rows={rows} empty={!schedule.length} title={listName} />,
   }));
 
   // ---------- the demolition and construction plan, right after the floor plan and its schedule ----------
@@ -337,54 +346,57 @@ export function PrintSheet({ record, catalog, paper = "tabloid" }: { record: Des
         const b = planBox(design, s.k * 0.12, 3);
         return b.width / s.k <= planSpace.width && b.height / s.k <= planSpace.height;
       }) ?? fitScale(box.width, box.height, planSpace);
-    const mepId = sheetId(3, 1);
-    const schedId = sheetId(3, 2);
-    // the legend stays beside the plan; the notes join it when there is room, otherwise they lead the schedule sheet
-    const legendRows = new Set(mep.items.map(mepKey)).size + 1;
-    const notesOnPlan = paper === "tabloid" && legendRows <= 18;
-    const notes = mepNotes(mep);
-    add({
-      id: mepId, title: `${room} Electrical, Lighting and Plumbing Plan`, scale: mepScale.label,
+    // two plans, the way a permit counter reads them: electrical, lighting and fans on one, plumbing and gas on the other
+    const plans = ([
+      { items: mep.items.filter((m) => MEP_KINDS[m.kind].group !== "plumbing"), name: "Electrical, Lighting and Ventilation Plan", notes: electricalNotes(design, mep) },
+      { items: mep.items.filter((m) => MEP_KINDS[m.kind].group === "plumbing"), name: "Plumbing Plan", notes: plumbingNotes(design, mep) },
+    ]).filter((x) => x.items.length);
+    const schedId = sheetId(3, plans.length + 1);
+    const mepSheets = plans.map((_, i) => sheetId(3, i + 1)).join(" and ");
+    const fits = plans.map((x) => paper === "tabloid" && new Set(x.items.map(mepKey)).size + x.notes.length * 1.6 <= 26);
+    const loose = plans.filter((_, i) => !fits[i]);
+    plans.forEach((x, i) => add({
+      id: sheetId(3, i + 1), title: `${room} ${x.name}`, scale: mepScale.label,
       body: (
         <div className="ds-plan">
           <div className="ds-plan-draw">
-            <PlanView design={design} catalog={catalog} print={{ scale: mepScale.k }} mep={{ items: mep.items }}
+            <PlanView design={design} catalog={catalog} print={{ scale: mepScale.k }} mep={{ items: x.items }}
               room={{ name: room, ceiling: `CLG. HT. ${fmtIn(design.room.ceiling)}` }} />
-            <TitleMarker n={1} title={`${room.toUpperCase()} MEP PLAN`} scale={mepScale.label} />
+            <TitleMarker n={1} title={`${room} ${x.name}`.toUpperCase()} scale={mepScale.label} />
           </div>
           <aside className="ds-plan-side ds-mep-side" style={{ width: `${notesWidth}in` }}>
             <div className="ds-north"><NorthArrow angle={northAngle(design)} /></div>
-            <h4>MEP legend</h4>
-            <MepLegend items={mep.items} />
-            {notesOnPlan ? (
+            <h4>Legend</h4>
+            <MepLegend items={x.items} />
+            {fits[i] ? (
               <>
                 <h4>Plan notes</h4>
-                <ol>{notes.map((n, i) => <li key={i}>{n}</li>)}</ol>
+                <ol>{x.notes.map((n, k) => <li key={k}>{n}</li>)}</ol>
               </>
             ) : <p className="ds-small"><b>Plan notes are on sheet {schedId}.</b></p>}
             <p className="ds-small">Lighting and MEP schedules: sheet {schedId}.</p>
           </aside>
         </div>
       ),
-    });
+    }));
     add({
       id: schedId, title: "Lighting and MEP Schedules", scale: "None",
       body: (
         <>
-          {!notesOnPlan && (
-            <div className="ds-schedule">
-              <h3>MEP plan notes (sheet {mepId})</h3>
-              <ol className="ds-notes-cols">{notes.map((n, i) => <li key={i}>{n}</li>)}</ol>
+          {loose.map((x) => (
+            <div className="ds-schedule" key={x.name}>
+              <h3>{x.name}: notes</h3>
+              <ol className="ds-notes-cols">{x.notes.map((n, i) => <li key={i}>{n}</li>)}</ol>
             </div>
-          )}
-          <MepSchedules items={mep.items} specs={mep.specs} room={room} sheet={mepId} parts={paper === "tabloid" ? ["lighting", "mep"] : ["lighting"]} />
+          ))}
+          <MepSchedules items={mep.items} specs={mep.specs} room={room} sheet={mepSheets} parts={paper === "tabloid" ? ["lighting", "mep"] : ["lighting"]} />
         </>
       ),
     });
     // on Letter the MEP schedule gets its own sheet, right after
     if (paper !== "tabloid") add({
-      id: sheetId(3, 3), title: "MEP Schedule", scale: "None",
-      body: <MepSchedules items={mep.items} specs={mep.specs} room={room} sheet={mepId} parts={["mep"]} />,
+      id: sheetId(3, plans.length + 2), title: "MEP Schedule", scale: "None",
+      body: <MepSchedules items={mep.items} specs={mep.specs} room={room} sheet={mepSheets} parts={["mep"]} />,
     });
   }
 
@@ -400,7 +412,7 @@ export function PrintSheet({ record, catalog, paper = "tabloid" }: { record: Des
       }) ?? fitScale(box.width, box.height, planSpace);
     const finId = sheetId(4, 1);
     const finSched = sheetId(4, 2);
-    const notes = finishNotes(fin, counter?.name);
+    const notes = finishNotes(fin, hasCounters || !hasFixtures ? counter?.name ?? "as scheduled" : undefined);
     add({
       id: finId, title: `${room} Finish Plan`, scale: finScale.label,
       body: (
@@ -445,15 +457,15 @@ export function PrintSheet({ record, catalog, paper = "tabloid" }: { record: Des
     const ctNotes = [
       `Countertop: ${counter?.name ?? "as selected"}, ${fmtIn(thick)} thick, ${fin.counterEdge ?? "edge to be selected"} edge (detail 2). Overhang 1" past the cabinet door faces; 1" all round on an island.`,
       "Counter depth is the cabinet depth plus the overhang, dimensioned at the end of each run. Note any change for inset or lipped doors before template.",
-      `Sink: ${sink.model || "model to be selected"}, ${fin.sinkMount ?? "mounting to be selected"}${fin.sinkMount === "undermount" && sink.reveal ? `, ${sink.reveal} reveal` : ""}. ${sink.cutout?.w && sink.cutout?.d ? `Cutout ${fmtIn(sink.cutout.w)} x ${fmtIn(sink.cutout.d)}, centered on the sink base${fin.sinkMount?.startsWith("farmhouse") ? ", through the front edge for the apron" : ", centered front to back"}; cut from the manufacturer's template.` : "Cutout per the sink manufacturer's template."}`,
+      `Sink: ${sink.model || "model to be selected"}, ${fin.sinkMount ?? "mounting to be selected"}${fin.sinkMount === "undermount" && sink.reveal ? `, ${sink.reveal} reveal` : ""}. ${sink.cutout?.w && sink.cutout?.d ? `Cutout ${fmtIn(sink.cutout.w)} x ${fmtIn(sink.cutout.d)}, centered on the sink cabinet${fin.sinkMount?.startsWith("farmhouse") ? ", through the front edge for the apron" : ", centered front to back"}; cut from the manufacturer's template.` : "Cutout per the sink manufacturer's template."}`,
       holes > 0 ? `Faucet: ${holes} hole${holes > 1 ? "s" : ""}${sink.holeSize ? `, ${fmtIn(sink.holeSize)} diameter` : ", size per the faucet spec sheet"}${holes > 1 && sink.spread ? `, ${fmtIn(sink.spread)} spread center to center` : ""}, on the sink centerline behind the bowl.` : "Faucet holes: none drilled in the counter (deck or wall faucet per the plumbing plan), or as shown at template.",
-      "Ranges are not drawn; the clear opening between the counter edges is dimensioned at each one.",
+      ...(design.items.some((i) => i.style === "range") ? ["Ranges are not drawn; the clear opening between the counter edges is dimensioned at each one."] : []),
       ...(layout
         ? [
           `Seams as shown for a ${fmtIn(slab!.l)} x ${fmtIn(slab!.w)} usable slab: ${layout.pieces.length} piece${layout.pieces.length === 1 ? "" : "s"}, seams at the corners and over cabinet joints, none at the sink or over the dishwasher. Fabricator confirms with the slabs chosen before cutting.`,
           ...layout.warnings.map((w) => `* ${w}`),
         ]
-        : ["Seams placed by the fabricator for the slabs used, kept out of the sink and cooktop areas, and shown to the designer before cutting. (Type the slab size on the Finishes tab to lay them out here.)"]),
+        : ["Seams placed by the fabricator for the slabs used, kept out of the sink and cooktop areas, and shown to the designer before cutting. (Type the slab size under Colors & tile to lay them out here.)"]),
       "Fabricator templates after the cabinets are set and level; verify all sizes in the field.",
     ];
     add({
@@ -513,6 +525,71 @@ export function PrintSheet({ record, catalog, paper = "tabloid" }: { record: Des
       ),
     });
   }
+
+  // ---------- each shower, or tub with a shower: its plan and its tiled walls, larger ----------
+  design.items.filter(hasShower).forEach((it, i, all) => {
+    const walls = tiledWalls(design, it);
+    // the largest scale at which the drawings, set in rows, fit beside the notes
+    const k = [12, 16, 24, 32, 48].find((x) => {
+      const fs = x * 0.12;
+      const room = { w: area.width - notesWidth - GAP, h: area.height };
+      const cells = [
+        { w: (it.width + fs * 6) / x, h: (it.depth + (showerOf(it).entry === "door" ? showerFront(design, it).clear : 0) + fs * 8.5) / x },
+        ...walls.map((w) => ({ w: (w.length + fs * 7) / x, h: (design.room.ceiling + fs * 5) / x })),
+      ].map((c) => ({ w: Math.max(c.w, 2.4), h: c.h + MARKER }));
+      let used = 0, rowW = 0, rowH = 0;
+      for (const c of cells) {
+        if (c.w > room.w) return false;
+        if (rowW && rowW + GAP + c.w > room.w) {
+          used += rowH + GAP;
+          rowW = 0;
+          rowH = 0;
+        }
+        rowW += (rowW ? GAP : 0) + c.w;
+        rowH = Math.max(rowH, c.h);
+      }
+      return used + rowH <= room.h;
+    }) ?? 48;
+    const label = ({ 12: '1" = 1\'-0"', 16: '3/4" = 1\'-0"', 24: '1/2" = 1\'-0"', 32: '3/8" = 1\'-0"', 48: '1/4" = 1\'-0"' } as Record<number, string>)[k];
+    const sp = showerOf(it);
+    const inside = showerInside(design, it);
+    const stall = it.style === "shower";
+    const sides = showerSides(design, it);
+    const w = inside.s1 - inside.s0;
+    const d = inside.t1 - inside.t0;
+    const fin = finishesOf(design);
+    const showerNotes = [
+      `${showerSummary(design, it)}.`,
+      ...(stall ? [`Inside: ${fmtIn(w)} x ${fmtIn(d)}, ${Math.floor(w * d).toLocaleString("en-US")} square inches${sp.curb ? ", to the middle of the curb" : ""}. The code asks for 1,024 square inches and a 30" circle (CPC 408.7).`] : []),
+      ...(sp.curb && stall ? [`Curb drawn ${fmtIn(CURB_H)} high; build it as the pan system calls for.`] : []),
+      `Shower head ${fmtIn(sp.headHeight)} and valve ${fmtIn(sp.valveHeight)} above the finished floor, to their centers, on the ${sp.plumbing} wall.`,
+      ...(sp.niche ? [`Niche ${fmtIn(sp.niche.width)} x ${fmtIn(sp.niche.height)}, its bottom ${fmtIn(sp.niche.bottom)} above the floor, centered on the ${sp.niche.wall} wall. Shift it to land on the grout lines.`] : []),
+      ...(sides.left === "wall" || sides.right === "wall" ? ["The new end wall is framed for the shower; see the plan."] : []),
+      ...(sp.entry !== "curtain" ? ["Glass is safety glazing (CRC R324.4). Measured after the tile is set."] : []),
+      `Wall tile: ${fin.uses.shower_walls?.description || "to be selected"}. ${stall ? `Floor tile: ${fin.uses.shower_floor?.description || "to be selected"}. ` : ""}Tile joints on the drawing are only a grid, 24" x 12".`,
+      "Waterproofing behind the tile on every wall and the floor, before tile, inspected where the city requires it.",
+    ];
+    add({
+      id: sheetId(5, 4 + i), title: `${stall ? "Shower" : "Tub and Shower"} Plan and Elevations${all.length > 1 ? ` (${i + 1} of ${all.length})` : ""}`, scale: label,
+      body: (
+        <div className="ds-plan">
+          <div className="ds-plan-draw ds-shower">
+            <div className="ds-elev-row ds-elev-wrap">
+              <div className="ds-elev-cell"><ShowerSheetPlan design={design} item={it} k={k} /><TitleMarker n={1} title={stall ? "SHOWER PLAN" : "TUB PLAN"} scale={label} /></div>
+              {walls.map((x, n) => (
+                <div className="ds-elev-cell" key={x.wall}><ShowerWallDrawing design={design} item={it} wall={x.wall} k={k} /><TitleMarker n={n + 2} title={`${x.wall.toUpperCase()} WALL`} scale={label} /></div>
+              ))}
+            </div>
+          </div>
+          <aside className="ds-plan-side" style={{ width: `${notesWidth}in` }}>
+            <h4>Notes</h4>
+            <ol>{showerNotes.map((n, x) => <li key={x}>{n}</li>)}</ol>
+            <p className="ds-small">Left, right and back are as you stand in the way in, facing the shower.</p>
+          </aside>
+        </div>
+      ),
+    });
+  });
 
   // ---------- the soffit plan ----------
   if ((design.soffits ?? []).length) {
@@ -637,9 +714,9 @@ function finishNotes(fin: FinishData, counterName?: string): string[] {
   const tile = FINISH_USES.some((u) => fin.uses[u]?.material === "tile" || fin.uses[u]?.material === "stone");
   return [
     "Read with the floor plan and the interior elevations. Wall tile layout is shown on the elevations.",
-    `Countertop: ${counterName ?? "as scheduled"}${fin.counterEdge ? `, ${fin.counterEdge} edge` : ""}. ${fin.sinkMount ? `Sink ${fin.sinkMount}.` : "Sink mounting per the fabricator and the sink chosen."} Fabricator templates after the cabinets are set.`,
+    ...(!counterName ? [] : [`Countertop: ${counterName}${fin.counterEdge ? `, ${fin.counterEdge} edge` : ""}. ${fin.sinkMount ? `Sink ${fin.sinkMount}.` : "Sink mounting per the fabricator and the sink chosen."} Fabricator templates after the cabinets are set.`]),
     ...(tile ? ["Tile: grout, trims and setting materials as scheduled for each tile. Set out from the center of each wall or the main sightline so cut tiles at the ends are equal."] : []),
-    ...(fin.uses.floor ? ["Flooring runs under the appliances and to the cabinet toe kicks; transitions at the doorways flush where the materials allow."] : []),
+    ...(fin.uses.floor ? ["Flooring runs to the cabinet toe kicks and under anything freestanding; transitions at the doorways flush where the materials allow."] : []),
     ...(fin.uses.walls?.material === "paint" || fin.uses.ceiling?.material === "paint" ? ["Paint: walls and ceiling to a smooth finish ready for paint; sheen as scheduled."] : []),
     "Quantities are measured from the drawings with no allowance for waste; the installer orders the overage.",
   ];
@@ -668,14 +745,14 @@ function FinishSchedule({ design, fin, keys, room, thick, sheet, directions }: {
               <tr key={key}>
                 <td className="tabular"><b>{key}</b></td>
                 <td>{room}</td>
-                <td>{e.description || MATERIAL_NAME[e.material]} ({uses.join(", ")}){e.size ? `, ${e.size.w}" x ${e.size.l}"` : ""}</td>
+                <td>{e.description || MATERIAL_NAME[e.material]} ({uses.map((u) => USE_NAME[u].toLowerCase()).join(", ")}){e.size ? `, ${e.size.w}" x ${e.size.l}"` : ""}</td>
                 <td>{e.manufacturer ?? ""}</td>
                 <td>{e.product ?? ""}</td>
                 <td>{e.color ?? ""}</td>
                 <td>{e.notes ?? ""}</td>
                 <td className="tabular">{uses.map((u) => finishQuantity(design, u, thick)).join(" + ")}</td>
-                <td className="ds-dot">{uses.includes("floor") ? "\u25CF" : ""}</td>
-                <td>{[uses.includes("walls") ? wallsText : "", uses.includes("backsplash") ? `${splashWalls} (backsplash)` : "", uses.includes("base") ? "Base, where the walls show" : ""].filter(Boolean).join("; ")}</td>
+                <td className="ds-dot">{uses.includes("floor") ? "\u25CF" : uses.includes("shower_floor") ? "Shower" : ""}</td>
+                <td>{[uses.includes("walls") ? wallsText : "", uses.includes("backsplash") ? `${splashWalls} (backsplash)` : "", uses.includes("shower_walls") ? "Shower walls" : "", uses.includes("base") ? "Base, where the walls show" : ""].filter(Boolean).join("; ")}</td>
                 <td className="ds-dot">{uses.includes("ceiling") ? "\u25CF" : ""}</td>
                 <td>{e.suppliedBy ?? ""}</td>
                 <td>{e.installedBy ?? ""}</td>
@@ -684,7 +761,7 @@ function FinishSchedule({ design, fin, keys, room, thick, sheet, directions }: {
           })}
         </tbody>
       </table>
-      <p className="ds-small">Walls are listed north, east, south, west. Blank cells are filled in on the Finishes tab of the design, or by hand before the drawings are issued.</p>
+      <p className="ds-small">Walls are listed north, east, south, west. Blank cells are filled in under Colors & tile in the design, or by hand before the drawings are issued.</p>
     </div>
   );
 }
@@ -710,27 +787,71 @@ function MepLegend({ items }: { items: MepItem[] }) {
           </div>
         );
       })}
-      <div className="ds-legend-row">
+      {items.some((m) => m.existing) && <div className="ds-legend-row"><b style={{ width: "0.45in", textAlign: "center" }}>(E)</b><span>Existing, stays. Everything else is new.</span></div>}
+      {items.some((m) => m.kind === "switch") && <div className="ds-legend-row">
         <svg width="0.45in" height="0.26in" viewBox="0 0 22 14" aria-hidden="true"><path d="M 1 11 Q 11 2 21 11" fill="none" stroke="#000" strokeWidth={0.9} strokeDasharray="5 1.6 0.6 1.6" /></svg>
-        <span>Switching line: the switch and the lights it controls</span>
-      </div>
+        <span>Switching line: the switch and what it turns on</span>
+      </div>}
     </div>
   );
 }
 
-function mepNotes(mep: ReturnType<typeof mepOf>): string[] {
+const CODES = "All work to the current California electrical, plumbing and mechanical codes and the city's requirements; the licensed trades size and circuit everything.";
+
+/**
+ * Bathroom notes follow the County of Orange "Residential Bathroom Remodel Requirements" sheet (2025
+ * California codes, rev. 01/2026). Only what is on that sheet is stated as a requirement.
+ */
+function electricalNotes(design: DesignData, mep: ReturnType<typeof mepOf>): string[] {
   const has = (k: string) => mep.items.some((m) => m.kind === k);
+  const three = mep.items.some((m) => m.kind === "switch" && m.tag === "3");
+  const common = [
+    "Light switches 48\" above the finished floor to the center of the box. Dimmers where shown (DM).",
+    ...(three ? ["3-way switches (3) work the same lights from both places shown."] : []),
+    "Recessed and pendant lights are located by the dimensions to their centers from the walls shown.",
+  ];
+  if (isBath(design)) {
+    const wet = design.items.some((i) => i.style === "shower" || i.style === "bathtub");
+    return [
+      `Read with the floor plan. ${CODES}`,
+      "A GFCI-protected receptacle within 36\" of the outside edge of each sink, no more than 12\" below the top of the sink or counter (CEC 210.8, 210.52(D)). Receptacles tamper-resistant (CEC 406.12).",
+      "Bathroom receptacles on at least one 20-amp circuit that serves no other outlets, except as CEC 210.11(C)(3) allows.",
+      ...(has("vent_fan") || wet ? ["Exhaust fan: ENERGY STAR, at least 50 cfm intermittent or 20 cfm continuous, with humidity control, ducted outdoors with a backdraft damper, ending at least 3 feet from the property line and any opening."] : []),
+      ...(wet ? ["Lights over the tub or shower, up to 8 feet above it, listed for a damp or wet location. No pendant, track light or paddle fan within 3 feet across and 8 feet above the tub rim or shower threshold (CEC 410.10(D))."] : []),
+      "All lighting high efficacy, with controls as the California Energy Code requires (150.0(k)).",
+      ...common,
+      "Smoke and carbon monoxide alarms in the home checked and brought up to code before final inspection.",
+    ];
+  }
   return [
-    "Read with the floor plan and the interior elevations. All work to the current electrical, plumbing and mechanical codes; the electrician sizes and circuits everything.",
+    `Read with the floor plan and the interior elevations. ${CODES}`,
     "Countertop receptacles are ground fault protected (GFCI), in the backsplash, so that no point along the counter is more than 24\" from a receptacle.",
     "Dishwasher, disposal, refrigerator, microwave and range each on their own circuit as the code and the manufacturer require.",
-    ...(mep.rangeFuel === "gas" ? ["Range is gas: gas shut-off valve and a 120V receptacle for the igniter behind the range, within reach once it is pulled out."] : []),
+    ...(mep.rangeFuel === "gas" ? ["Range is gas: a 120V receptacle for the igniter behind the range."] : []),
     ...(mep.rangeFuel === "electric" ? ["Range is electric: 240V range receptacle behind the range."] : []),
-    ...(mep.rangeFuel === null ? ["Range fuel not chosen yet: confirm gas or electric before rough-in."] : []),
+    ...(mep.rangeFuel === null && design.items.some((i) => i.style === "range") ? ["Range fuel not chosen yet: confirm gas or electric before rough-in."] : []),
     ...(has("exhaust") ? ["Hood exhaust in rigid metal duct, the size the hood manufacturer calls for, to the exterior. Make-up air where the code requires it."] : []),
-    "Locate the vent stack and waste lines in the field before rough-in; keep every clean-out accessible and clear of the cabinets.",
-    "Light switches 48\" above the finished floor to the center of the box. Dimmers where shown (DM).",
-    "Recessed and pendant lights are located by the dimensions to their centers from the walls shown.",
+    ...common,
+  ];
+}
+
+function plumbingNotes(design: DesignData, mep: ReturnType<typeof mepOf>): string[] {
+  const has = (k: string) => mep.items.some((m) => m.kind === k);
+  const wc = design.items.some((i) => i.style === "toilet");
+  const stall = design.items.some((i) => i.style === "shower");
+  const wet = design.items.some(hasShower);
+  const tub = design.items.some((i) => i.style === "bathtub");
+  return [
+    `Read with the floor plan. ${CODES}`,
+    "Rough-in sizes and heights from each fixture's spec sheet. Locate the vent stack and waste lines in the field before rough-in; keep every clean-out accessible.",
+    ...(wc ? ["Toilet: 1.28 gallons per flush at most; 15\" from its center to any side wall or fixture and 24\" clear in front (CPC 402.5)."] : []),
+    ...(isBath(design) ? ["Bathroom sink faucets 1.2 gpm at most at 60 psi."] : []),
+    ...(wet ? ["Shower valves pressure balance or thermostatic (CPC 408.4). Shower heads 1.8 gpm at most at 80 psi."] : []),
+    ...(stall ? ["Shower: at least 1,024 square inches inside, holding a 30\" circle, with a door opening at least 22\" clear (CPC 408). Receptor watertight per CPC 408.8."] : []),
+    ...(stall && design.items.some((i) => i.style === "shower" && !showerOf(i).curb) ? ["Curbless shower: the floor of the same room is a wet location (CPC 408.6) and is waterproofed to suit."] : []),
+    ...(tub ? ["Tub faucet limited to 120\u00B0F (CPC 409.4)."] : []),
+    ...(has("tub_faucet") ? ["Floor-mounted tub faucet: hot and cold brought up through the floor and the faucet braced to the framing, as its maker calls for, before the floor is closed."] : []),
+    ...(has("gas_valve") ? ["Gas shut-off valve within reach once the appliance is pulled out."] : []),
   ];
 }
 
@@ -798,7 +919,7 @@ function MepSchedules({ items, specs, room, sheet, parts }: { items: MepItem[]; 
         </tbody>
       </table>
       </>}
-      <p className="ds-small">Blank cells are filled in on the Electrical tab of the design, or by hand before the drawings are issued.</p>
+      <p className="ds-small">Blank cells are filled in under Electrical & plumbing in the design, or by hand before the drawings are issued.</p>
     </div>
   );
 }
@@ -827,13 +948,13 @@ function PlanLegend({ section, soffit }: { section?: boolean; soffit?: boolean }
   );
 }
 
-function ScheduleTable({ rows, empty }: { rows: ScheduleRow[]; empty: boolean }) {
+function ScheduleTable({ rows, empty, title }: { rows: ScheduleRow[]; empty: boolean; title: string }) {
   return (
     <div className="ds-schedule">
-      <h3>Cabinet schedule</h3>
+      <h3>{title}</h3>
       <table className="ds-table">
         <thead>
-          <tr><th>No.</th><th>Qty</th><th>Code</th><th>Description</th><th>Size (W x H x D)</th><th>Line</th><th>Finish</th><th>Room</th><th>Location</th><th>Changes</th></tr>
+          <tr><th>No.</th><th>Qty</th><th>Code</th><th>Description</th><th>Size (W x H x D)</th><th>Line</th><th>Finish</th><th>Room</th><th>Location</th><th>Changes and details</th></tr>
         </thead>
         <tbody>
           {rows.map((r) => (
@@ -850,10 +971,10 @@ function ScheduleTable({ rows, empty }: { rows: ScheduleRow[]; empty: boolean })
               <td>{r.notes}</td>
             </tr>
           ))}
-          {empty && <tr><td colSpan={10}>No cabinets placed yet.</td></tr>}
+          {empty && <tr><td colSpan={10}>Nothing placed yet.</td></tr>}
         </tbody>
       </table>
-      <p className="ds-small">Cabinet codes are the manufacturer&apos;s order codes. Numbered from the top-left corner of the plan, clockwise: base cabinets, then wall, tall, fillers and panels, and appliances. Moldings, toe kicks and other order items are listed last.</p>
+      <p className="ds-small">Cabinet codes are the manufacturer&apos;s order codes. Numbered from the top-left corner of the plan, clockwise: base cabinets, then wall, tall, fillers and panels, appliances and bath fixtures. Moldings, toe kicks and other order items are listed last.</p>
     </div>
   );
 }

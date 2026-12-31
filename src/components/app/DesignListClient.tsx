@@ -22,7 +22,7 @@ export function NewDesignForm() {
         setError(null);
         try {
           const id = await createDesign(getSupabaseBrowserClient(), {
-            name: name.trim() || (customer.trim() ? `${customer.trim()} kitchen` : "Untitled kitchen"),
+            name: name.trim() || (customer.trim() || "Untitled design"),
             customer_name: customer.trim() || null,
             designer_name: designer.trim() || null,
           });
@@ -40,7 +40,7 @@ export function NewDesignForm() {
         </label>
         <label className="field">
           <span className="field-label">Design name</span>
-          <input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="Defaults to customer + kitchen" />
+          <input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="For example Smith master bath" />
         </label>
         <label className="field">
           <span className="field-label">Designer</span>

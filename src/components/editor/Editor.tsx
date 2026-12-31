@@ -13,7 +13,12 @@ import { PrintSheet } from "@/components/print/PrintSheet";
 import type { Paper } from "@/lib/sheets";
 import { fillLine, fillWall } from "@/lib/fill";
 import { KitchenWizard } from "./KitchenWizard";
-import { MepPanel } from "./MepPanel";
+import { BathWizard } from "./BathWizard";
+import { FixtureInspector } from "./FixtureInspector";
+import { FIXTURE_LINE, FIXTURE_PICKS, PICK_NAME, withFixtureParts, withFixtures } from "@/lib/fixtures";
+import { isBath, roomTypeOf, showerSides } from "@/lib/bath";
+import { ROOM_NAME } from "@/lib/sheets";
+import { MepPanel, mepShown, type MepShow } from "./MepPanel";
 import { DEMO_ITEMS } from "@/lib/demo";
 import { newSoffit } from "@/lib/soffit";
 import { doorReach } from "@/lib/plan";
@@ -39,7 +44,8 @@ import {
   type Vec,
 } from "@/lib/geometry";
 import { cabinetTop, copySelection, dragInPlan, dropEmptyRuns, floorSpotFor, itemRun, levelWallCabinets, moveGroup, moveRun, pasteClipboard, putOnFloor, setCrown, slideAlongRun, standsAlone, turnPivot, turnRun, type Clipboard } from "@/lib/place";
-import type { Catalog, Category, DesignData, DesignRecord, ExtraItem, Island, Opening, OpeningType, PlacedItem, Product, ProductLine, Room, Soffit } from "@/lib/types";
+import { emptyDesign } from "@/lib/types";
+import type { RoomType, Catalog, Category, DesignData, DesignRecord, ExtraItem, Island, Opening, OpeningType, PlacedItem, Product, ProductLine, Room, Soffit } from "@/lib/types";
 import { useHistory } from "@/lib/useHistory";
 import { fmtIn, snap } from "@/lib/units";
 import { DrawRoom } from "./DrawRoom";
@@ -48,7 +54,10 @@ import { RoomPanel } from "./RoomPanel";
 
 type Meta = Pick<DesignRecord, "name" | "customer_name" | "customer_phone" | "customer_address" | "designer_name" | "notes">;
 type SaveState = "saved" | "unsaved" | "saving" | "error" | "local";
-type Tab = "room" | "cabinets" | "openings" | "mep" | "finishes" | "photos" | "details";
+type Tab = "room" | "cabinets" | "finishes" | "mep" | "print";
+
+/** The five steps, in the order a room gets designed. Any of them can be opened at any time. */
+const STEPS: [Tab, string][] = [["room", "Room"], ["cabinets", "Layout"], ["finishes", "Colors & tile"], ["mep", "Electrical & plumbing"], ["print", "Print"]];
 
 const CATEGORY_LABEL: Record<Category, string> = {
   base: "Base cabinets",
@@ -59,8 +68,10 @@ const CATEGORY_LABEL: Record<Category, string> = {
   panel: "Panels",
   appliance: "Appliances",
   accessory: "Order items (not drawn)",
+  fixture: "Toilets, tubs, showers and mirrors",
 };
-const CATEGORY_ORDER: Category[] = ["base", "wall", "tall", "vanity", "filler", "panel", "appliance", "accessory"];
+const CATEGORY_ORDER: Category[] = ["base", "wall", "tall", "vanity", "filler", "panel", "appliance", "fixture", "accessory"];
+const BATH_ORDER: Category[] = ["fixture", "vanity", "filler", "panel", "tall", "wall", "base", "accessory", "appliance"];
 
 /** "Top King American Style", or just the line name for the generic appliance line. */
 export function lineTitle(catalog: Catalog, line: ProductLine | undefined): string {
@@ -112,7 +123,7 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
     designer_name: initial.designer_name,
     notes: initial.notes,
   });
-  const [tab, setTab] = useState<Tab>("cabinets");
+  const [tab, setTab] = useState<Tab>(initial.data.items.length ? "cabinets" : "room");
   const [view, setView] = useState<string>("plan");
   // The selection: one piece the inspector shows, and any others picked with it
   // (Shift or Ctrl/Cmd click, or a box dragged in the top view).
@@ -140,7 +151,7 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
   const [drawing, setDrawing] = useState(false);
 
   const activeCatalog = useMemo<Catalog>(
-    () => ({
+    () => withFixtures({
       manufacturers: catalog.manufacturers.filter((m) => m.active),
       lines: catalog.lines.filter((l) => l.active),
       products: catalog.products.filter((p) => p.active),
@@ -152,7 +163,7 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
 
   // cabinet lines are the lines with something other than appliances in them
   const cabinetLines = useMemo(
-    () => activeCatalog.lines.filter((l) => activeCatalog.products.some((p) => p.line_id === l.id && p.category !== "appliance")),
+    () => activeCatalog.lines.filter((l) => activeCatalog.products.some((p) => p.line_id === l.id && p.category !== "appliance" && p.category !== "fixture")),
     [activeCatalog],
   );
   const designLineId = design.lineId && cabinetLines.some((l) => l.id === design.lineId) ? design.lineId : (cabinetLines[0]?.id ?? null);
@@ -207,6 +218,25 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
   // What "Fill this wall" placed, in plain words, kept until the designer closes it.
   const [fillNotes, setFillNotes] = useState<string[] | null>(null);
   const [wizard, setWizard] = useState(false);
+  const [help, setHelp] = useState(false);
+  const bath = isBath(design);
+  const kind = ROOM_NAME[roomTypeOf(design)].toLowerCase();
+  // A design with nothing in it asks what is being designed before anything else.
+  const [asked, setAsked] = useState(false);
+  const starting = !asked && !design.roomType && !design.items.length && !design.openings.length && !design.islands.length;
+  const startAs = (type: RoomType, withWizard: boolean) => {
+    apply((d) => ({ ...d, roomType: type, room: emptyDesign(type).room }));
+    setAsked(true);
+    setWizard(withWizard);
+    setTab("room");
+  };
+  const openStep = (t: Tab) => {
+    setTab(t);
+    if (t === "mep") {
+      setView("plan");
+      setSelectedId(null);
+    }
+  };
 
   const flash = useCallback((msg: string) => {
     setNotice(msg);
@@ -322,7 +352,7 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
       mountHeight = p.category === "wall" ? Math.max(0, cabinetTop(design) - height) : Math.min(mountHeight, Math.max(0, design.room.ceiling - height));
     }
     const line = activeCatalog.lines.find((l) => l.id === p.line_id);
-    const item: PlacedItem = {
+    let item: PlacedItem = {
       id: uid(),
       productId: p.id,
       code: p.sku,
@@ -343,11 +373,18 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
       finishId: null,
       hinge: "left",
     };
+    item = withFixtureParts(item);
+    if (item.shower) {
+      // the valve and head go on an end that is a wall of the room
+      const sides = showerSides(design, item);
+      const side = sides.left === "room" ? "left" : sides.right === "room" ? "right" : "back";
+      item = { ...item, shower: { ...item.shower, plumbing: side, niche: side === "back" ? null : item.shower.niche } };
+    }
     apply((d) => ({
       ...d,
       items: [...d.items, item],
       // the first cabinet sets the design's line if none was chosen yet
-      lineId: d.lineId ?? (p.category !== "appliance" ? p.line_id : d.lineId),
+      lineId: d.lineId ?? (p.category !== "appliance" && p.category !== "fixture" ? p.line_id : d.lineId),
     }));
     setSelectedId(item.id);
     if (isWall(design.room, run) && offset + width > wallLength(design.room, run)) flash(`No room left on ${wallLabel(design.room, run)}. The piece is placed past the end; move or resize it.`);
@@ -361,7 +398,7 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
     let moved = 0;
     const items = design.items.map((it) => {
       const prod = activeCatalog.products.find((p) => p.id === it.productId);
-      if (!prod || prod.category === "appliance" || prod.line_id === lineId) return it;
+      if (!prod || prod.category === "appliance" || prod.category === "fixture" || prod.line_id === lineId) return it;
       const match = activeCatalog.products.find((p) => p.line_id === lineId && p.placeable && p.sku.toUpperCase() === prod.sku.toUpperCase());
       if (!match || match.width === null || match.height === null || match.depth === null) {
         missing.push(prod.sku);
@@ -418,7 +455,9 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
   /** Swap a placed piece for another catalog product, keeping its place in the run. */
   const swapProduct = (item: PlacedItem, p: Product) => {
     if (p.width === null || p.height === null || p.depth === null) return;
+    const parts = p.category === "fixture" ? withFixtureParts({ ...item, name: p.name, style: p.style }) : null;
     updateItem(item.id, {
+      ...(parts ? { shower: parts.shower, tubFaucet: parts.tubFaucet } : {}),
       productId: p.id,
       code: p.sku,
       name: p.name,
@@ -439,7 +478,7 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
     const solid = roomShape(design.room).walls.filter((w) => !w.open);
     const wall = solid.some((w) => w.id === activeRunValid) ? activeRunValid : solid[0]?.id;
     if (!wall) {
-      flash("Every wall is open. Turn one back into a wall in the Room tab first.");
+      flash("Every wall is open. Turn one back into a wall under Room first.");
       return;
     }
     const width = type === "door" ? 32 : 36;
@@ -501,6 +540,7 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
   };
 
   // ---------- the Electrical tab: picking and dragging symbols in the top view ----------
+  const [mepShow, setMepShow] = useState<MepShow>("power");
   const [mepSel, setMepSel] = useState<string | null>(null);
   const mepDrag = useRef<{ id: string; svg: SVGSVGElement; start: { x: number; y: number }; from: MepItem; moved: boolean } | null>(null);
   const startMepDrag = (e: ReactPointerEvent<SVGElement>, id: string) => {
@@ -1015,65 +1055,37 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
           <button className="btn btn-ghost" onClick={redo} disabled={!history.canRedo} title="Redo (Ctrl/Cmd+Shift+Z)">
             Redo
           </button>
-          <button className="btn btn-secondary" onClick={() => setWizard(true)} title="Answer a few questions and the kitchen is laid out for you">
-            Kitchen wizard
-          </button>
-          <button className="btn btn-secondary" onClick={() => setPreviewing(true)} title="See the whole package before printing">
-            Preview
-          </button>
-          <button className="btn btn-primary" onClick={() => setPrinting(true)}>
-            Print / PDF
+          <button className="btn btn-primary" onClick={() => setPreviewing(true)} title="See every page, then print or save as PDF">
+            Preview and print
           </button>
         </div>
       </header>
 
+      <nav className="steps no-print" aria-label="Steps">
+        {STEPS.map(([t, label], i) => (
+          <button key={t} className={`step ${tab === t ? "step-on" : ""}`} aria-current={tab === t ? "step" : undefined} onClick={() => openStep(t)}>
+            <span className="step-n">{i + 1}</span>
+            {label}
+          </button>
+        ))}
+      </nav>
+
       <div className="editor-body no-print">
         {/* ---------- left panel ---------- */}
         <aside className="panel panel-left">
-          <nav className="tabs" role="tablist">
-            {(
-              [
-                ["cabinets", "Cabinets"],
-                ["openings", "Doors & Windows"],
-                ["mep", "Electrical"],
-                ["finishes", "Finishes"],
-                ["room", "Room"],
-                ["details", "Customer"],
-                ...(uploadPhoto ? ([["photos", "Photos"]] as const) : []),
-              ] as [Tab, string][]
-            ).map(([t, label]) => (
-              <button key={t} role="tab" aria-selected={tab === t} className={`tab ${tab === t ? "tab-on" : ""}`} onClick={() => { setTab(t); if (t === "mep") { setView("plan"); setSelectedId(null); } }}>
-                {label}
-              </button>
-            ))}
-          </nav>
-
-          {(tab === "cabinets" || tab === "openings" || tab === "mep") && (
+          {(tab === "cabinets" || tab === "mep") && (
             <div className="run-picker">
-              <span className="field-label">{tab === "cabinets" ? "Add to" : "Add on"}</span>
-              <div className="chips">
-                {runs
-                  .filter((r) => tab === "cabinets" || (r.wall && !r.open))
-                  .map((r) => (
-                    <button
-                      key={r.id}
-                      className={`chip ${activeRunValid === r.id ? "chip-on" : ""}`}
-                      onClick={() => {
-                        setActiveRun(r.id);
-                        if (viewValid !== "plan") setView(r.id);
-                      }}
-                    >
-                      {r.label}
-                    </button>
-                  ))}
-              </div>
+              <label className="field">
+                <span className="field-label">Add to</span>
+                <select className="input" value={activeRunValid} onChange={(e) => { setActiveRun(e.target.value); if (viewValid !== "plan" && viewValid !== "3d") setView(e.target.value); }}>
+                  {runs.filter((x) => tab === "cabinets" || (x.wall && !x.open)).map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
+                </select>
+              </label>
               {tab === "cabinets" && design.items.length === 0 && (
-                <button className="btn btn-primary btn-fill" onClick={() => setWizard(true)}>
-                  Start with the kitchen wizard
-                </button>
+                <button className="btn btn-primary btn-fill" onClick={() => setWizard(true)}>Lay out the {kind} for me</button>
               )}
-              {tab === "cabinets" && isWall(design.room, activeRunValid) && (
-                <button className="btn btn-primary btn-fill" onClick={fillActiveWall} title="Fills the empty parts of this wall with standard cabinets and fillers. Nothing already placed moves.">
+              {tab === "cabinets" && design.items.length > 0 && !bath && isWall(design.room, activeRunValid) && (
+                <button className="btn btn-secondary btn-fill" onClick={fillActiveWall} title="Fills the empty parts of this wall with standard cabinets and fillers. Nothing already placed moves.">
                   Fill {wallLabel(design.room, activeRunValid)} with cabinets
                 </button>
               )}
@@ -1096,41 +1108,46 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
               onSearch={setSearch}
               onAdd={addProduct}
               target={runLabel(design, activeRunValid)}
+              bath={bath}
             />
-          )}
-
-          {tab === "openings" && (
-            <div className="panel-scroll">
-              <p className="muted">Adds to {runLabel(design, isWall(design.room, activeRunValid) ? activeRunValid : firstWall)}. Drag it into place or type the exact position.</p>
-              <div className="stack">
-                <button className="btn btn-secondary" onClick={() => addOpening("door")}>
-                  Add door
-                </button>
-                <button className="btn btn-secondary" onClick={() => addOpening("window")}>
-                  Add window
-                </button>
-                <button className="btn btn-secondary" onClick={() => addOpening("opening")}>
-                  Add open doorway
-                </button>
-              </div>
-              <h3 className="cat-title">On the walls</h3>
-              <ul className="list">
-                {design.openings.map((o) => (
-                  <li key={o.id}>
-                    <button className={`list-btn ${selectedId === o.id ? "list-on" : ""}`} onClick={() => setSelectedId(o.id)}>
-                      {o.type === "door" ? "Door" : o.type === "window" ? "Window" : "Doorway"} · {wallLabel(design.room, o.wall)} · {fmtIn(o.width)}
-                    </button>
-                  </li>
-                ))}
-                {!design.openings.length && <li className="muted">None yet.</li>}
-              </ul>
-            </div>
           )}
 
           {tab === "room" && (
             <div className="panel-scroll">
+              <div className="field">
+                <span className="field-label">This is a</span>
+                <div className="chips">
+                  {(["kitchen", "bathroom", "shower"] as const).map((t) => (
+                    <button key={t} className={`chip ${roomTypeOf(design) === t ? "chip-on" : ""}`} onClick={() => apply((d) => ({ ...d, roomType: t }))}>{ROOM_NAME[t]}</button>
+                  ))}
+                </div>
+              </div>
+              <button className="btn btn-secondary" onClick={() => setWizard(true)}>
+                {design.items.length ? "Start over with the wizard" : `Lay out the ${kind} for me`}
+              </button>
+              <h3 className="cat-title">Doors and windows</h3>
+              <p className="muted">Pick a wall in the drawing, then add. New ones go on {runLabel(design, isWall(design.room, activeRunValid) ? activeRunValid : firstWall)}.</p>
+              <div className="chips">
+                <button className="btn btn-secondary btn-small" onClick={() => addOpening("door")}>+ Door</button>
+                <button className="btn btn-secondary btn-small" onClick={() => addOpening("window")}>+ Window</button>
+                <button className="btn btn-secondary btn-small" onClick={() => addOpening("opening")}>+ Doorway</button>
+              </div>
+              {design.openings.length > 0 && (
+                <ul className="list">
+                  {design.openings.map((o) => (
+                    <li key={o.id}>
+                      <button className={`list-btn ${selectedId === o.id ? "list-on" : ""}`} onClick={() => setSelectedId(o.id)}>
+                        {o.type === "door" ? "Door" : o.type === "window" ? "Window" : "Doorway"} · {wallLabel(design.room, o.wall)} · {fmtIn(o.width)}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
               <RoomPanel design={design} apply={apply} flash={flash} selectedRun={activeRunValid} onSelectWall={(id) => setActiveRun(id)} onDraw={startDrawing} drawing={drawing} />
-              <h3 className="cat-title">Islands and floor runs</h3>
+              <details className="more">
+              <summary>Islands, soffits and demolition</summary>
+              <div className="stack">
+              <h3 className="cat-title">Islands</h3>
               <ul className="list">
                 {design.islands.map((i) => (
                   <li key={i.id}>
@@ -1193,11 +1210,14 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
                 <textarea className="input" rows={3} value={design.demo?.notes ?? ""}
                   onChange={(e) => apply((d) => ({ ...d, demo: { remove: d.demo?.remove ?? [], notes: e.target.value } }))} />
               </label>
+              </div>
+              </details>
             </div>
           )}
 
-          {tab === "details" && (
+          {tab === "print" && (
             <div className="panel-scroll stack">
+              <button className="btn btn-primary btn-fill" onClick={() => setPreviewing(true)}>Preview and print</button>
               {(
                 [
                   ["customer_name", "Customer name"],
@@ -1213,7 +1233,7 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
               ))}
               <label className="field">
                 <span className="field-label">Room name (on the drawings)</span>
-                <input className="input" value={design.roomName ?? ""} placeholder="Kitchen"
+                <input className="input" value={design.roomName ?? ""} placeholder={ROOM_NAME[roomTypeOf(design)]}
                   onChange={(e) => apply((d) => ({ ...d, roomName: e.target.value }))} />
               </label>
               <label className="field">
@@ -1228,17 +1248,28 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
                 <span className="field-label">Notes for the drawings</span>
                 <textarea className="input" rows={5} value={meta.notes ?? ""} onChange={(e) => setMeta((m) => ({ ...m, notes: e.target.value || null }))} />
               </label>
+              <OrderItems design={design} apply={apply} />
+              {uploadPhoto && <PhotosPanel design={design} apply={apply} uploadPhoto={uploadPhoto} flash={flash} />}
             </div>
           )}
 
           {tab === "mep" && (
-            <MepPanel design={design} apply={apply} selectedId={mepSel} setSelectedId={setMepSel}
+            <MepPanel show={mepShow} setShow={setMepShow} design={design} apply={apply} selectedId={mepSel} setSelectedId={setMepSel}
               wall={isWall(design.room, activeRunValid) ? activeRunValid : null} flash={flash} />
           )}
 
-          {tab === "finishes" && <FinishPanel design={design} catalog={catalog} apply={apply} />}
+          {tab === "finishes" && (
+            <div className="panel-scroll stack">
+              <DesignColors design={design} catalog={activeCatalog} cabinetLines={cabinetLines} lineId={designLineId} apply={apply} onLine={switchLine} />
+              <FinishPanel design={design} catalog={catalog} apply={apply} />
+            </div>
+          )}
 
-          {tab === "photos" && uploadPhoto && <PhotosPanel design={design} apply={apply} uploadPhoto={uploadPhoto} flash={flash} />}
+          {STEPS.findIndex(([t]) => t === tab) < STEPS.length - 1 && (
+            <button className="btn btn-primary step-next" onClick={() => openStep(STEPS[STEPS.findIndex(([t]) => t === tab) + 1][0])}>
+              Next: {STEPS[STEPS.findIndex(([t]) => t === tab) + 1][1]}
+            </button>
+          )}
         </aside>
 
         {/* ---------- canvas ---------- */}
@@ -1266,9 +1297,6 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
                     {r.label}
                   </button>
                 ))}
-                <button className="btn btn-secondary btn-small view-tabs-draw" onClick={startDrawing} title="Draw the room's walls with the mouse">
-                  Draw walls
-                </button>
               </>
             )}
           </div>
@@ -1306,7 +1334,7 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
                 selectedRun={activeRunValid}
                 onTargetDown={tab === "mep" ? undefined : (e, t) => handleTargetDown("plan", e, t)}
                 onBackgroundDown={tab === "mep" ? () => setMepSel(null) : handleBackgroundDown}
-                mep={tab === "mep" ? { items: mepOf(design).items, selectedId: mepSel, onDown: startMepDrag } : undefined}
+                mep={tab === "mep" ? { items: mepOf(design).items.filter((m) => mepShown(m, mepShow)), selectedId: mepSel, onDown: startMepDrag } : undefined}
                 className="stage-svg"
               />
             ) : (
@@ -1325,22 +1353,14 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
           </div>
           <div className="canvas-foot">
             {notice && <div className="notice">{notice}</div>}
-            {problems.length > 0 ? (
-              <ul className="problems">
-                {problems.slice(0, 6).map((p, i) => (
-                  <li key={i}>
-                    <button className="problem-btn" onClick={() => setSelectedId(p.ids[0])}>
-                      {p.message}
-                    </button>
-                  </li>
-                ))}
-                {problems.length > 6 && <li className="muted">and {problems.length - 6} more</li>}
-              </ul>
-            ) : (
+            <div className="foot-row">
+              <span className="muted">Drag pieces to move them. Click one to change it.</span>
+              <button className="link-btn" onClick={() => setHelp((h) => !h)} aria-expanded={help}>{help ? "Hide shortcuts" : "Shortcuts"}</button>
+            </div>
+            {help && (
               <span className="muted">
-                Drag pieces to move them. Drag one a foot off its wall to stand it anywhere on the floor, then turn it with the grip behind it or press R. Arrow keys nudge 1/2&quot;
-                (Shift for 3&quot;). Delete removes the selection. Shift-click or drag a box over the floor to select several and move them together. Ctrl/Cmd+C copies,
-                Ctrl/Cmd+V pastes, Ctrl/Cmd+D duplicates.
+                Drag a piece a foot off its wall to stand it on the floor; the grip behind it, or R, turns it. Arrow keys nudge 1/2&quot; (Shift for 3&quot;).
+                Shift-click or drag a box to pick several. Delete removes. Ctrl/Cmd+C copies, V pastes, D duplicates, Z undoes.
               </span>
             )}
           </div>
@@ -1352,6 +1372,9 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
             <p className="muted" style={{ margin: "0 0 12px" }}>
               {selectedIds.size} selected. Drag any of them or use the arrow keys to move them together. Delete removes them all; Ctrl/Cmd+C copies them. The panel below shows one of them.
             </p>
+          )}
+          {selectedId && (
+            <button className="btn btn-ghost btn-small insp-back" onClick={() => setSelectedId(null)}>{problems.length ? `Back to the list (${problems.length} to fix)` : "Done"}</button>
           )}
           {selectedItem ? (
             <ItemInspector
@@ -1390,7 +1413,20 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
               remove={removeShown}
             />
           ) : (
-            <DesignInspector design={design} catalog={activeCatalog} cabinetLines={cabinetLines} lineId={designLineId} apply={apply} onLine={switchLine} />
+            <div className="inspector">
+              <div className="insp-head">
+                <div className="insp-label">{problems.length ? `${problems.length} thing${problems.length === 1 ? "" : "s"} to fix` : design.items.length ? "Everything fits" : "Nothing placed yet"}</div>
+                <div className="muted">
+                  {problems.length ? "Click one to see the piece." : bath ? "Clearances, the shower size and the doors are checked as you work." : "Overlaps, doors and windows are checked as you work."}
+                </div>
+              </div>
+              {problems.length > 0 && (
+                <ul className="list">
+                  {problems.map((p, i) => <li key={i}><button className="list-btn problem-row" onClick={() => setSelectedId(p.ids[0])}>{p.message}</button></li>)}
+                </ul>
+              )}
+              <p className="muted">Click any piece in the drawing and its size, place and color show here.</p>
+            </div>
           )}
         </aside>
       </div>
@@ -1435,10 +1471,43 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
         </div>
       )}
 
-      {wizard && (
-        <KitchenWizard design={design} catalog={activeCatalog} onClose={() => setWizard(false)}
+      {starting && (
+        <div className="preview-back wiz-back" role="dialog" aria-modal="true" aria-label="What are you designing?">
+          <div className="wiz-body start">
+            <h1 className="page-title">What are you designing?</h1>
+            <div className="wiz-grid">
+              {([["kitchen", "Kitchen", "Cabinets, appliances, counters"], ["bathroom", "Bathroom", "Shower or tub, toilet, vanity"], ["shower", "Shower only", "Size, tile, glass and plumbing"]] as const).map(([t, name, sub]) => (
+                <button key={t} className="wiz-choice start-choice" onClick={() => startAs(t, true)}>
+                  <b>{name}</b>
+                  <span className="muted">{sub}</span>
+                </button>
+              ))}
+            </div>
+            <p className="muted">A few questions and it is laid out for you. Or start with an empty room:{" "}
+              {(["kitchen", "bathroom", "shower"] as const).map((t) => <button key={t} className="link-btn start-link" onClick={() => startAs(t, false)}>{ROOM_NAME[t]}</button>)}
+            </p>
+            <div><Link href={backHref} className="link-btn">Back to designs</Link></div>
+          </div>
+        </div>
+      )}
+
+      {wizard && bath && (
+        <BathWizard type={roomTypeOf(design) === "shower" ? "shower" : "bathroom"} design={design} catalog={activeCatalog} onClose={() => setWizard(false)}
           onDone={(built, notes) => {
             apply(() => built);
+            setWizard(false);
+            setTab("cabinets");
+            setView("plan");
+            setSelectedId(null);
+            setActiveRun("A");
+            setFillNotes([`Your ${kind} is laid out. Click any piece to change it.`, ...notes]);
+          }} />
+      )}
+
+      {wizard && !bath && (
+        <KitchenWizard design={design} catalog={activeCatalog} onClose={() => setWizard(false)}
+          onDone={(built, notes) => {
+            apply(() => ({ ...built, roomType: "kitchen" }));
             setWizard(false);
             setTab("cabinets");
             setView("plan");
@@ -1467,6 +1536,7 @@ function ProductPicker({
   onSearch,
   onAdd,
   target,
+  bath,
 }: {
   catalog: Catalog;
   lines: ProductLine[];
@@ -1476,10 +1546,11 @@ function ProductPicker({
   onSearch: (s: string) => void;
   onAdd: (p: Product) => void;
   target: string;
+  bath: boolean;
 }) {
-  const [open, setOpen] = useState<Set<Category>>(new Set(["base"]));
+  const [open, setOpen] = useState<Set<Category>>(new Set(bath ? ["fixture", "vanity"] : ["base"]));
   const q = search.trim().toLowerCase();
-  const inLine = catalog.products.filter((p) => p.line_id === lineId || (p.category === "appliance" && catalog.lines.find((l) => l.id === p.line_id)?.id !== lineId));
+  const inLine = catalog.products.filter((p) => p.line_id === lineId || p.category === "appliance" || p.line_id === FIXTURE_LINE);
   const matches = q
     ? inLine.filter((p) => p.sku.toLowerCase().includes(q) || p.name.toLowerCase().includes(q) || (p.description ?? "").toLowerCase().includes(q))
     : inLine;
@@ -1488,8 +1559,8 @@ function ProductPicker({
 
   return (
     <div className="panel-scroll">
-      <label className="field">
-        <span className="field-label">Cabinet line</span>
+      {lines.length > 1 && <label className="field">
+        <span className="field-label">Show cabinets from</span>
         <select className="input" value={lineId ?? ""} onChange={(e) => onLine(e.target.value)}>
           {lines.map((l) => (
             <option key={l.id} value={l.id}>
@@ -1497,11 +1568,12 @@ function ProductPicker({
             </option>
           ))}
         </select>
-      </label>
+      </label>}
       <input className="input" type="search" placeholder="Search SKU or name, e.g. W3036" value={search} onChange={(e) => onSearch(e.target.value)} aria-label="Search products" />
       {!lines.length && <p className="muted">No cabinets in the catalog yet. An admin can add them under Catalog &gt; Import.</p>}
-      {CATEGORY_ORDER.map((cat) => {
-        const list = sorted.filter((p) => p.category === cat);
+      {(bath ? BATH_ORDER : CATEGORY_ORDER).map((cat) => {
+        const picks = cat === "fixture" && !q;
+        const list = sorted.filter((p) => p.category === cat && (!picks || FIXTURE_PICKS.includes(p.id)));
         if (!list.length) return null;
         const isOpen = q !== "" || open.has(cat);
         return (
@@ -1525,10 +1597,12 @@ function ProductPicker({
             </button>
             {isOpen && (
               <div className="prod-list">
+                {picks && <span className="muted">Add one, then pick its size on the right.</span>}
                 {list.map((p) => (
                   <button key={p.id} className="prod-row" onClick={() => onAdd(p)} draggable={p.placeable}
                     onDragStart={(e) => { e.dataTransfer.setData("text/x-product", p.id); e.dataTransfer.effectAllowed = "copy"; }}
                     title={`${p.description ?? p.name}\n${p.placeable ? `Click to add to ${target}, or drag it onto a wall` : "Click to add to the order list"}`}>
+                    {p.category === "fixture" ? <span className="prod-fixture">{picks ? PICK_NAME[p.id] : p.name}</span> : <>
                     {p.image_url ? (
                       // eslint-disable-next-line @next/next/no-img-element
                       <img src={p.image_url} alt="" className="prod-thumb" loading="lazy" />
@@ -1540,6 +1614,7 @@ function ProductPicker({
                       <span className="prod-name">{p.name}</span>
                     </span>
                     <span className="prod-dims tabular">{dims(p)}</span>
+                    </>}
                   </button>
                 ))}
               </div>
@@ -1598,7 +1673,7 @@ function ItemInspector({
   // the top the other wall cabinets on this run line up at, if they agree on one
   const otherTops = design.items.filter((i) => i.id !== item.id && i.run === item.run && i.category === "wall" && i.mountHeight > 0).map((i) => i.mountHeight + i.height);
   const neighborTop = otherTops.length ? Math.max(...otherTops) : null;
-  const hasDoors = !["drawer_base", "range", "dishwasher", "hood", "filler", "panel", "open_shelf", "wine_rack", "plate_rack"].includes(item.style);
+  const hasDoors = (item.category !== "fixture" || (item.style === "shower" && ["door", "open"].includes(item.shower?.entry ?? "door"))) && !["drawer_base", "range", "dishwasher", "hood", "filler", "panel", "open_shelf", "wine_rack", "plate_rack"].includes(item.style);
   const isSided = ["blind_corner_base", "wall_blind_corner", "lazy_susan", "vanity_combo"].includes(item.style);
   const rightGap = frame && frame.kind === "wall" ? frame.length - item.offset - item.width : null;
   const lineFinishes = catalog.finishes.filter((f) => f.line_id === product?.line_id);
@@ -1664,7 +1739,7 @@ function ItemInspector({
                 onClick={() => swap(p)}
                 title={`${p.name}: ${dims(p)}`}
               >
-                {p.sku}
+                {p.category === "fixture" ? `${p.width} x ${p.style === "mirror" ? p.height : p.depth}` : p.sku}
               </button>
             ))}
           </div>
@@ -1681,13 +1756,15 @@ function ItemInspector({
           <LengthInput id="it-off" label="From left end" value={item.offset} onChange={(v) => update({ offset: v })} hint={rightGap !== null ? `${fmtIn(rightGap)} to right end` : undefined} />
         )}
         <LengthInput id="it-w" label="Exact width" value={item.width} min={0.5} max={120} onChange={(v) => update({ width: v })} />
-        <LengthInput id="it-d" label="Depth" value={item.depth} min={0.5} max={48} onChange={(v) => update({ depth: v })} />
+        <LengthInput id="it-d" label="Depth" value={item.depth} min={0.5} max={item.category === "fixture" ? 96 : 48} onChange={(v) => update({ depth: v })} />
         {wallHung ? (
           <LengthInput id="it-m" label="Floor to bottom" value={item.mountHeight} min={1} max={design.room.ceiling} onChange={(v) => update({ mountHeight: v })} />
         ) : (
           <LengthInput id="it-h" label="Height" value={item.height} min={1} max={design.room.ceiling} onChange={(v) => update({ height: v })} />
         )}
       </div>
+
+      <FixtureInspector item={item} design={design} update={update} />
 
       {doorReach(item) && (
         <div className="grid2">
@@ -1726,7 +1803,7 @@ function ItemInspector({
       {(hasDoors || isSided) && (
         <div className="field">
           <span className="field-label">
-            {item.style === "vanity_combo" ? "Drawer side" : isSided ? "Corner (blind) side" : "Hinge side (single door)"}
+            {item.style === "vanity_combo" ? "Drawer side" : isSided ? "Corner (blind) side" : item.style === "shower" ? "Way in at the" : "Hinge side (single door)"}
           </span>
           <div className="chips">
             {(["left", "right"] as const).map((h) => (
@@ -1738,7 +1815,7 @@ function ItemInspector({
         </div>
       )}
 
-      {item.category !== "appliance" && (
+      {item.category !== "appliance" && item.category !== "fixture" && (
         <div className="field">
           <span className="field-label">Color</span>
           <div className="swatch-grid">
@@ -1905,7 +1982,7 @@ function IslandInspector({ island, update, turn, remove }: { island: Island; upd
   );
 }
 
-function DesignInspector({
+function DesignColors({
   design,
   catalog,
   cabinetLines,
@@ -1925,11 +2002,7 @@ function DesignInspector({
   const finishId = design.finishId && finishes.some((f) => f.id === design.finishId) ? design.finishId : (finishes[0]?.id ?? null);
   const counterId = design.countertopId ?? catalog.countertops[0]?.id ?? null;
   return (
-    <div className="inspector">
-      <div className="insp-head">
-        <div className="insp-label">Design</div>
-        <div className="muted">Click a piece to edit it. Click a wall letter to choose where new pieces go.</div>
-      </div>
+    <>
       {cabinetLines.length > 0 && (
         <label className="field">
           <span className="field-label">Cabinet line</span>
@@ -1989,7 +2062,14 @@ function DesignInspector({
           ))}
         </div>
       </div>
-      {design.extras.length > 0 && (
+    </>
+  );
+}
+
+/** Molding, trays and other pieces ordered with the job but not drawn. */
+function OrderItems({ design, apply }: { design: DesignData; apply: (fn: (d: DesignData) => DesignData) => void }) {
+  if (!design.extras.length) return null;
+  return (
         <div className="field">
           <span className="field-label">Order items (not drawn)</span>
           <ul className="extras">
@@ -2014,19 +2094,6 @@ function DesignInspector({
             ))}
           </ul>
         </div>
-      )}
-      <div className="insp-stats">
-        <div>
-          <b className="tabular">{design.items.filter((i) => i.category !== "appliance").length}</b> cabinets, fillers and panels
-        </div>
-        <div>
-          <b className="tabular">{design.items.filter((i) => i.category === "appliance").length}</b> appliances
-        </div>
-        <div>
-          <b className="tabular">{design.extras.reduce((n, x) => n + x.qty, 0)}</b> order items
-        </div>
-      </div>
-    </div>
   );
 }
 
@@ -2043,8 +2110,9 @@ function PhotosPanel({
 }) {
   const [busy, setBusy] = useState(false);
   return (
-    <div className="panel-scroll stack">
-      <p className="muted">Photos of the existing kitchen. They print on the last page.</p>
+    <div className="stack">
+      <h3 className="cat-title">Photos</h3>
+      <p className="muted">Photos of the room as it is now. They print on the last page.</p>
       <label className="btn btn-secondary">
         {busy ? "Uploading..." : "Add photos"}
         <input

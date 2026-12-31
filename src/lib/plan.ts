@@ -17,6 +17,7 @@
 import type { DesignData, Opening, PlacedItem } from "./types";
 import { liveOpenings } from "./types";
 import { pointOn, roomShape, type RunFrame, type Vec } from "./geometry";
+import { sinkCenter } from "./bath";
 
 /** Top of a standard base cabinet, without the countertop. */
 export const BASE_TOP = 34.5;
@@ -25,7 +26,7 @@ export const BASE_TOP = 34.5;
 export const COUNTER_STYLES = new Set(["base", "drawer_base", "sink_base", "blind_corner_base", "lazy_susan", "open_shelf", "vanity_combo", "dishwasher", "filler"]);
 
 /** Fixtures and equipment located by a centerline (sinks, cooking, ventilation, refrigeration). */
-export const CENTERLINE_STYLES = new Set(["sink_base", "vanity_combo", "range", "hood", "refrigerator", "dishwasher", "wall_microwave", "tall_oven"]);
+export const CENTERLINE_STYLES = new Set(["sink_base", "vanity_combo", "range", "hood", "refrigerator", "dishwasher", "wall_microwave", "tall_oven", "toilet", "pedestal_sink", "bathtub", "shower"]);
 
 /** Door and window casing on each side of an opening; openings are dimensioned to the outside of the casing. */
 export const CASING = 2.5;
@@ -64,6 +65,7 @@ function overhead(design: DesignData, it: PlacedItem): boolean {
 /** Hidden (dashed) or object (solid) line for a piece on the plan. */
 export function planLine(design: DesignData, it: PlacedItem): "hidden" | "object" {
   if (it.mountHeight > 0 || it.category === "wall" || it.category === "tall") return "object";
+  if (it.category === "fixture") return "object";
   // under the counter: base and vanity cases, base fillers and panels, a dishwasher
   if (it.height <= BASE_TOP + 0.01 || it.style === "dishwasher") return "hidden";
   return overhead(design, it) ? "hidden" : "object";
@@ -136,12 +138,15 @@ export function applianceDoors(it: PlacedItem, frame: RunFrame): SwingShape[] {
   return [];
 }
 
+/** Where a piece's centerline is: the sink for a vanity with drawers to one side, else its middle. */
+export const centerOf = (it: PlacedItem) => sinkCenter(it) ?? it.offset + it.width / 2;
+
 /** Centerlines along a wall or island: the distance from its left end to each fixture's center. A shared centerline is listed once. */
 export function centerlines(design: DesignData, run: string): number[] {
   const out: number[] = [];
   const pieces = design.items.filter((i) => i.run === run && CENTERLINE_STYLES.has(i.style)).sort((a, b) => a.offset - b.offset);
   for (const it of pieces) {
-    const c = it.offset + it.width / 2;
+    const c = centerOf(it);
     if (!out.some((x) => Math.abs(x - c) < 0.25)) out.push(c);
   }
   return out.sort((a, b) => a - b);

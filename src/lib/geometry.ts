@@ -9,6 +9,7 @@
 // room (the direction the cabinet fronts face). Cabinets on a run are placed
 // by offset along u, so walls and islands share one placement model.
 
+import { bathProblems } from "./bath";
 import type { DesignData, Island, Opening, PlacedItem, Room, Wall, WallId } from "./types";
 import { liveOpenings } from "./types";
 
@@ -360,7 +361,7 @@ export function insideRoom(room: Room, p: Vec): boolean {
 }
 
 /** Convex outlines overlap by more than a hair (separating axis test). */
-function quadsOverlap(a: Vec[], b: Vec[]): boolean {
+export function quadsOverlap(a: Vec[], b: Vec[]): boolean {
   for (const poly of [a, b]) {
     for (let i = 0; i < poly.length; i++) {
       const p = poly[i];
@@ -488,6 +489,7 @@ export function findProblems(design: DesignData): Problem[] {
       }
     }
   }
+  problems.push(...bathProblems(design));
   return problems;
 }
 

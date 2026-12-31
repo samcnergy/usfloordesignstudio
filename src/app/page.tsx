@@ -25,9 +25,9 @@ export default async function DesignsPage() {
       <main className="page">
         <div className="page-head">
           <div>
-            <h1 className="page-title">Kitchen designs</h1>
+            <h1 className="page-title">Designs</h1>
             <p className="muted" style={{ margin: "6px 0 0" }}>
-              Top view and front views drawn from our own cabinet sizes and colors.
+              Kitchens, bathrooms and showers, drawn from our own cabinet sizes and colors.
             </p>
           </div>
         </div>

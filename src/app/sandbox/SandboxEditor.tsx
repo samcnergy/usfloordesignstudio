@@ -6,7 +6,7 @@ import { emptyDesign, type DesignRecord } from "@/lib/types";
 
 const record: DesignRecord = {
   id: "sandbox",
-  name: "Sandbox kitchen",
+  name: "Sandbox design",
   customer_name: null,
   customer_phone: null,
   customer_address: null,

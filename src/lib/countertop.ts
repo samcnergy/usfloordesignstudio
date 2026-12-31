@@ -6,6 +6,7 @@
 
 import { pointOn, type RunFrame, type Vec } from "./geometry";
 import { BASE_TOP, COUNTER_STYLES, OVERHANG } from "./plan";
+import { sinkCenter } from "./bath";
 import type { SinkSpec } from "./finishes";
 import type { DesignData } from "./types";
 import { fmtIn } from "./units";
@@ -28,13 +29,13 @@ export interface SinkCut {
 export function sinkCuts(design: DesignData, frames: Map<string, RunFrame>, spec: SinkSpec | undefined, mount: string | undefined): SinkCut[] {
   const out: SinkCut[] = [];
   const apron = !!mount && mount.startsWith("farmhouse");
-  for (const it of design.items.filter((i) => i.style === "sink_base")) {
+  for (const it of design.items.filter((i) => i.style !== "pedestal_sink" && sinkCenter(i) !== null)) {
     const f = frames.get(it.run);
     if (!f) continue;
     const island = f.kind === "island";
     const back = island ? -OVERHANG : 0;
     const front = it.depth + OVERHANG;
-    const s = it.offset + it.width / 2;
+    const s = sinkCenter(it)!;
     let outline: Vec[] | null = null;
     let cutBack: number | null = null;
     if (spec?.cutout && spec.cutout.w > 0 && spec.cutout.d > 0) {

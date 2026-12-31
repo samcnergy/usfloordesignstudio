@@ -11,6 +11,7 @@ import { isWall, itemLabel, runFrame } from "@/lib/geometry";
 import { atTop, cabinetTop } from "@/lib/place";
 import { fmtIn } from "@/lib/units";
 import { CabinetFront } from "./CabinetFront";
+import { sinkCenter } from "@/lib/bath";
 import { DimH, DimV } from "./dims";
 import { PaintDefs, PROBLEM, SELECT, counterPaint, finishPaint, monoPaint } from "./paint";
 
@@ -239,7 +240,7 @@ export function ElevationView({ design, catalog, run, selectedId, selectedIds, p
     const problem = problemIds?.has(it.id);
     return (
       <g key={it.id} onPointerDown={down({ kind: "item", id: it.id })} style={{ cursor: onTargetDown ? "grab" : undefined }}>
-        <CabinetFront item={it} paint={paint} Y={Y} />
+        <CabinetFront item={it} paint={paint} Y={Y} design={design} />
         {(selected || problem) && (
           <rect
             x={it.offset - 0.4}
@@ -293,10 +294,10 @@ export function ElevationView({ design, catalog, run, selectedId, selectedIds, p
         <rect key={i} x={s0} y={Y(BASE_TOP + counterThick)} width={s1 - s0} height={counterThick} fill={counter.fill} stroke="#3C3F42" strokeWidth={0.3} />
       ))}
       {lower
-        .filter((i) => i.style === "sink_base")
-        .map((i) => (
-          <Faucet key={`f-${i.id}`} cx={i.offset + i.width / 2 - 3.5} Y={Y} />
-        ))}
+        .filter((i) => i.style !== "pedestal_sink" && sinkCenter(i) !== null)
+        .map((i) => i.category === "vanity"
+          ? <path key={`f-${i.id}`} d={`M ${sinkCenter(i)} ${Y(BASE_TOP + counterThick)} v -6 m -2.5 0 h 5`} fill="none" stroke="#6A6E72" strokeWidth={0.9} strokeLinecap="round" />
+          : <Faucet key={`f-${i.id}`} cx={sinkCenter(i)! - 3.5} Y={Y} />)}
 
       {upper.map(drawItem)}
 

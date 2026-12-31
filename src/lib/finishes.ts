@@ -5,14 +5,15 @@
 // finish symbol on the plan and the schedule share. Quantities are worked out
 // from the room, so the schedule can be checked against the order.
 
-import { roomShape } from "./geometry";
+import { cornerTaken, roomShape } from "./geometry";
+import { showerFloorArea, showerWallArea, showersIn, tiledWalls } from "./bath";
 import { BASE_TOP, COUNTER_STYLES } from "./plan";
 import type { DesignData } from "./types";
 import { liveOpenings } from "./types";
 
-export type FinishUse = "floor" | "walls" | "backsplash" | "ceiling" | "base";
-export const FINISH_USES: FinishUse[] = ["floor", "walls", "backsplash", "ceiling", "base"];
-export const USE_NAME: Record<FinishUse, string> = { floor: "Floor", walls: "Walls", backsplash: "Backsplash", ceiling: "Ceiling", base: "Base (baseboard)" };
+export type FinishUse = "floor" | "walls" | "backsplash" | "shower_walls" | "shower_floor" | "ceiling" | "base";
+export const FINISH_USES: FinishUse[] = ["floor", "walls", "backsplash", "shower_walls", "shower_floor", "ceiling", "base"];
+export const USE_NAME: Record<FinishUse, string> = { floor: "Floor", walls: "Walls", backsplash: "Backsplash", shower_walls: "Shower walls", shower_floor: "Shower floor", ceiling: "Ceiling", base: "Base (baseboard)" };
 
 export type Material = "tile" | "stone" | "wood" | "vinyl" | "laminate" | "carpet" | "paint" | "other";
 export const MATERIAL_NAME: Record<Material, string> = {
@@ -23,6 +24,8 @@ export const MATERIALS_FOR: Record<FinishUse, Material[]> = {
   floor: ["tile", "wood", "vinyl", "laminate", "stone", "carpet", "other"],
   walls: ["paint", "tile", "other"],
   backsplash: ["tile", "stone", "paint", "other"],
+  shower_walls: ["tile", "stone", "other"],
+  shower_floor: ["tile", "stone", "other"],
   ceiling: ["paint", "other"],
   base: ["wood", "tile", "paint", "other"],
 };
@@ -87,6 +90,10 @@ export function finishKeys(f: FinishData): Partial<Record<FinishUse, string>> {
   return out;
 }
 
+/** The surfaces this design has: shower finishes only with a shower, a backsplash only with a counter. */
+export const usesFor = (d: DesignData): FinishUse[] => FINISH_USES.filter((u) =>
+  u === "shower_walls" ? showersIn(d).length > 0 : u === "shower_floor" ? d.items.some((i) => i.style === "shower") : true);
+
 /** Area of the floor inside the walls, in square feet. */
 export function floorArea(d: DesignData): number {
   const pts = roomShape(d.room).inner;
@@ -125,14 +132,19 @@ export function finishQuantity(d: DesignData, use: FinishUse, counterThick: numb
   const shape = roomShape(d.room);
   const walls = shape.walls.filter((w) => !w.open);
   const sq = (v: number) => `${Math.ceil(v)} sq ft`;
-  if (use === "floor" || use === "ceiling") return sq(floorArea(d));
+  if (use === "ceiling") return sq(floorArea(d));
+  // the room's floor stops at a shower or a tub
+  if (use === "floor") return sq(Math.max(0, floorArea(d) - d.items.filter((i) => i.style === "shower" || (i.style === "bathtub" && walls.some((w) => w.id === i.run))).reduce((n, i) => n + (i.width * i.depth) / 144, 0)));
+  if (use === "shower_walls") return sq(showerWallArea(d));
+  if (use === "shower_floor") return sq(showerFloorArea(d));
   if (use === "backsplash") return sq(backsplashAreas(d, counterThick).reduce((n, b) => n + ((b.s1 - b.s0) * b.height) / 144, 0));
   if (use === "base") {
     // along the walls, less the doors and the stretches behind floor cabinets and appliances
     let len = 0;
     for (const w of walls) {
       const blocked = [
-        ...d.items.filter((i) => i.run === w.id && i.mountHeight === 0).map((i) => [i.offset, i.offset + i.width] as [number, number]),
+        ...d.items.filter((i) => i.run === w.id && i.mountHeight === 0 && i.style !== "toilet" && i.style !== "pedestal_sink").map((i) => [i.offset, i.offset + i.width] as [number, number]),
+        ...(d.items.some((i) => i.category === "fixture") ? cornerTaken(d, w.id, [0, 4]) : []),
         ...liveOpenings(d).filter((o) => o.wall === w.id && o.type === "door").map((o) => [o.offset, o.offset + o.width] as [number, number]),
       ].sort((a, b) => a[0] - b[0]);
       let x = 0, free = 0;
@@ -146,7 +158,9 @@ export function finishQuantity(d: DesignData, use: FinishUse, counterThick: numb
   let area = walls.reduce((n, w) => n + w.length * d.room.ceiling, 0);
   for (const o of liveOpenings(d)) area -= o.width * o.height;
   // and the wall the cabinets and appliances hide
-  for (const i of d.items) if (walls.some((w) => w.id === i.run) && i.style !== "hood") area -= i.width * i.height;
+  for (const i of d.items) if (walls.some((w) => w.id === i.run) && i.style !== "hood" && i.style !== "toilet" && i.style !== "pedestal_sink" && i.style !== "mirror" && i.style !== "shower") area -= i.width * i.height;
+  // and the tiled walls of a shower, counted under Shower walls
+  for (const it of showersIn(d)) for (const w of tiledWalls(d, it)) area -= w.length * Math.max(0, w.z1 - w.z0);
   area -= backsplashAreas(d, counterThick).reduce((n, b) => n + (b.s1 - b.s0) * b.height, 0);
   return sq(Math.max(0, area) / 144);
 }
