@@ -146,9 +146,11 @@ function screenBox(design: DesignData, k: number) {
 /** Elevation markers for the printed plan: which wall each looks at and its number (north wall first, clockwise). */
 export type ElevationMark = { wallId: string; n: number; sheet?: string };
 
-export function PlanView({ design, catalog, selectedId, selectedIds, problemIds, onTargetDown, onBackgroundDown, className, selectedRun, box, print, marks, room, mep, finish, demo, counter, cut, soffit, toScale }: ViewProps & {
+export function PlanView({ design, catalog, selectedId, selectedIds, problemIds, onTargetDown, onBackgroundDown, className, selectedRun, box, print, marks, room, mep, finish, demo, counter, cut, soffit, toScale, zoom = 1 }: ViewProps & {
   /** On screen, draw at this scale (real inches per inch, 48 for 1/4" to the foot) instead of filling the space. */
   toScale?: number;
+  /** Magnifies the scaled drawing as a whole, like a page on screen; its scale does not change. */
+  zoom?: number;
   selectedRun?: string | null; box?: { x0: number; y0: number; x1: number; y1: number } | null;
   /** On the printed plan: the elevation markers and the room's name and ceiling height. */
   marks?: ElevationMark[]; room?: { name: string; ceiling: string };
@@ -329,7 +331,7 @@ export function PlanView({ design, catalog, selectedId, selectedIds, problemIds,
       onPointerDown={(e) => onBackgroundDown?.(e)}
       style={print
         ? { width: `${frameBox.width / print.scale}in`, height: `${frameBox.height / print.scale}in`, display: "block" }
-        : { touchAction: "none", userSelect: "none", ...(toScale ? { width: `${frameBox.width / toScale}in`, height: `${frameBox.height / toScale}in` } : {}) }}
+        : { touchAction: "none", userSelect: "none", ...(toScale ? { width: `${(frameBox.width / toScale) * zoom}in`, height: `${(frameBox.height / toScale) * zoom}in` } : {}) }}
     >
       <PaintDefs catalog={catalog} />
       <defs>

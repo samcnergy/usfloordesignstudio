@@ -4,7 +4,7 @@
 // Center: top view or a front view. Right: the selected piece.
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { Brand } from "@/components/Brand";
 import { ElevationView, type DrawTarget } from "@/components/drawing/ElevationView";
 import { PlanView } from "@/components/drawing/PlanView";
@@ -73,6 +73,8 @@ const CATEGORY_LABEL: Record<Category, string> = {
   fixture: "Toilets, tubs, showers and mirrors",
 };
 const CATEGORY_ORDER: Category[] = ["base", "wall", "tall", "vanity", "filler", "panel", "appliance", "fixture", "accessory"];
+const ZOOM_MIN = 0.25;
+const ZOOM_MAX = 8;
 const collection = (p: Product) => p.name.split(/ \d/)[0];
 const BATH_ORDER: Category[] = ["fixture", "vanity", "filler", "panel", "tall", "wall", "base", "accessory", "appliance"];
 // the finished vanities get their own heading, first among the cabinets of a bathroom
@@ -225,7 +227,48 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
   const [fillNotes, setFillNotes] = useState<string[] | null>(null);
   const [wizard, setWizard] = useState(false);
   const [sketch, setSketch] = useState<File | null>(null);
-  const [big, setBig] = useState(false); // the top view filling the space instead of at 1/4" scale
+  // the top view is a page drawn at 1/4" scale; zooming magnifies the page
+  const [zoom, setZoom] = useState(1);
+  const stage = useRef<HTMLDivElement | null>(null);
+  const zoomAt = useRef<{ fx: number; fy: number; x: number; y: number } | null>(null);
+  /** Zoom around a point on the screen, or the middle of the view. */
+  const zoomTo = useCallback((next: (z: number) => number, x?: number, y?: number) => {
+    const s = stage.current?.getBoundingClientRect();
+    const r = stage.current?.querySelector("svg")?.getBoundingClientRect();
+    if (!s || !r) return;
+    const cx = x ?? s.left + s.width / 2;
+    const cy = y ?? s.top + s.height / 2;
+    zoomAt.current = { fx: (cx - r.left) / r.width, fy: (cy - r.top) / r.height, x: cx, y: cy };
+    setZoom((z) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, next(z))));
+  }, []);
+  const zoomFit = () => {
+    const s = stage.current;
+    const r = s?.querySelector("svg")?.getBoundingClientRect();
+    if (s && r) zoomTo((z) => Math.min((s.offsetWidth - 2) / (r.width / zoom), (s.offsetHeight - 2) / (r.height / zoom)) || z);
+  };
+  // keep the point that was zoomed on where it was
+  useLayoutEffect(() => {
+    const a = zoomAt.current;
+    const s = stage.current;
+    const r = s?.querySelector("svg")?.getBoundingClientRect();
+    zoomAt.current = null;
+    if (!a || !s || !r) return;
+    s.scrollLeft += r.left + a.fx * r.width - a.x;
+    s.scrollTop += r.top + a.fy * r.height - a.y;
+  }, [zoom]);
+  // a trackpad pinch, or Ctrl/Cmd and the wheel
+  const stageRef = useCallback((el: HTMLDivElement | null) => {
+    stage.current = el;
+    if (!el) return;
+    const wheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      const d = Math.max(-25, Math.min(25, e.deltaY));
+      zoomTo((z) => z * Math.exp(-d * 0.01), e.clientX, e.clientY);
+    };
+    el.addEventListener("wheel", wheel, { passive: false });
+    return () => { el.removeEventListener("wheel", wheel); stage.current = null; };
+  }, [zoomTo]);
   const [help, setHelp] = useState(false);
   const bath = isBath(design);
   const kind = ROOM_NAME[roomTypeOf(design)].toLowerCase();
@@ -1339,9 +1382,10 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
             ) : viewValid === "3d" ? (
               <View3DPanel design={design} catalog={catalog} apply={apply} />
             ) : viewValid === "plan" ? (
-              <div className={big ? "stage-fill" : "stage-scale"} onPointerDown={(e) => { if (e.target === e.currentTarget) { if (tab === "mep") setMepSel(null); else setSelectedId(null); } }}>
+              <div ref={stageRef} className="stage-scale" onPointerDown={(e) => { if (e.target === e.currentTarget) { if (tab === "mep") setMepSel(null); else setSelectedId(null); } }}>
               <PlanView
-                toScale={big ? undefined : 48}
+                toScale={48}
+                zoom={zoom}
                 design={design}
                 catalog={catalog}
                 selectedId={selectedId}
@@ -1352,7 +1396,7 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
                 onTargetDown={tab === "mep" ? undefined : (e, t) => handleTargetDown("plan", e, t)}
                 onBackgroundDown={tab === "mep" ? () => setMepSel(null) : handleBackgroundDown}
                 mep={tab === "mep" ? { items: mepOf(design).items.filter((m) => mepShown(m, mepShow)), selectedId: mepSel, onDown: startMepDrag } : undefined}
-                className={big ? "stage-svg" : "stage-true"}
+                className="stage-true"
               />
               </div>
             ) : (
@@ -1374,8 +1418,13 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
             <div className="foot-row">
               {viewValid === "plan" && !drawing && (
                 <span className="foot-scale">
-                  <b>{big ? "Enlarged, not to scale" : 'Scale: 1/4" = 1\'-0"'}</b>
-                  <button className="link-btn" onClick={() => setBig((b) => !b)}>{big ? 'Back to 1/4" scale' : "Enlarge"}</button>
+                  <b>{'Scale: 1/4" = 1\'-0"'}</b>
+                  <span className="zoom" role="group" aria-label="Zoom">
+                    <button onClick={() => zoomTo((z) => z / 1.25)} disabled={zoom <= ZOOM_MIN} aria-label="Zoom out">&minus;</button>
+                    <button className="zoom-pct" onClick={() => zoomTo(() => 1)} title="Back to 100%">{Math.round(zoom * 100)}%</button>
+                    <button onClick={() => zoomTo((z) => z * 1.25)} disabled={zoom >= ZOOM_MAX} aria-label="Zoom in">+</button>
+                    <button onClick={zoomFit}>Fit</button>
+                  </span>
                 </span>
               )}
               <button className="link-btn" onClick={() => setHelp((h) => !h)} aria-expanded={help}>{help ? "Hide shortcuts" : "Shortcuts"}</button>
