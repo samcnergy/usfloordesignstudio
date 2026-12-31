@@ -1139,7 +1139,6 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
                 {design.items.length || design.fromDrawing ? "Start over with the wizard" : `Lay out the ${kind} for me`}
               </button>
               <h3 className="cat-title">Doors and windows</h3>
-              <p className="muted">Pick a wall in the drawing, then add. New ones go on {runLabel(design, isWall(design.room, activeRunValid) ? activeRunValid : firstWall)}.</p>
               <div className="chips">
                 <button className="btn btn-secondary btn-small" onClick={() => addOpening("door")}>+ Door</button>
                 <button className="btn btn-secondary btn-small" onClick={() => addOpening("window")}>+ Window</button>
