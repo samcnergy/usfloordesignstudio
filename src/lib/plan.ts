@@ -17,7 +17,7 @@
 import type { DesignData, Opening, PlacedItem } from "./types";
 import { liveOpenings } from "./types";
 import { pointOn, roomShape, type RunFrame, type Vec } from "./geometry";
-import { sinkCenter } from "./bath";
+import { sinkCenter, sinkCenters } from "./bath";
 
 /** Top of a standard base cabinet, without the countertop. */
 export const BASE_TOP = 34.5;
@@ -26,7 +26,7 @@ export const BASE_TOP = 34.5;
 export const COUNTER_STYLES = new Set(["base", "drawer_base", "sink_base", "blind_corner_base", "lazy_susan", "open_shelf", "vanity_combo", "dishwasher", "filler"]);
 
 /** Fixtures and equipment located by a centerline (sinks, cooking, ventilation, refrigeration). */
-export const CENTERLINE_STYLES = new Set(["sink_base", "vanity_combo", "range", "hood", "refrigerator", "dishwasher", "wall_microwave", "tall_oven", "toilet", "pedestal_sink", "bathtub", "shower"]);
+export const CENTERLINE_STYLES = new Set(["sink_base", "vanity_combo", "range", "hood", "refrigerator", "dishwasher", "wall_microwave", "tall_oven", "toilet", "pedestal_sink", "ready_vanity", "bathtub", "shower"]);
 
 /** Door and window casing on each side of an opening; openings are dimensioned to the outside of the casing. */
 export const CASING = 2.5;
@@ -146,8 +146,9 @@ export function centerlines(design: DesignData, run: string): number[] {
   const out: number[] = [];
   const pieces = design.items.filter((i) => i.run === run && CENTERLINE_STYLES.has(i.style)).sort((a, b) => a.offset - b.offset);
   for (const it of pieces) {
-    const c = centerOf(it);
-    if (!out.some((x) => Math.abs(x - c) < 0.25)) out.push(c);
+    for (const c of it.style === "ready_vanity" ? sinkCenters(it) : [centerOf(it)]) {
+      if (!out.some((x) => Math.abs(x - c) < 0.25)) out.push(c);
+    }
   }
   return out.sort((a, b) => a - b);
 }

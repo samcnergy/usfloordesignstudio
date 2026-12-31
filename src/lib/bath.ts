@@ -10,6 +10,7 @@
 //   CPC 408.6  shower door opening at least 22"
 //   CEC 210.52(D) a GFCI outlet within 36" of each sink
 
+import { vanitySpec } from "./ready-vanities";
 import { allFrames, insideRoom, itemQuad, pointOn, quadsOverlap, roomShape, runQuad, type Problem, type RunFrame, type Vec } from "./geometry";
 import type { DesignData, PlacedItem, RoomType, ShowerSpec } from "./types";
 import { liveOpenings } from "./types";
@@ -47,6 +48,13 @@ export function sinkCenter(it: PlacedItem): number | null {
   // one bank of drawers: the sink is over the doors
   const bank = Math.min(15, it.width * 0.4);
   return it.offset + (it.hinge === "left" ? bank + (it.width - bank) / 2 : (it.width - bank) / 2);
+}
+
+/** Every sink in a piece: a finished vanity can have two. */
+export function sinkCenters(it: PlacedItem): number[] {
+  if (it.style === "ready_vanity") return vanitySpec(it.productId).sinks.map((s) => it.offset + s * it.width);
+  const c = sinkCenter(it);
+  return c === null ? [] : [c];
 }
 
 /** Where a tub's faucet stands, along the wall and out from it; null for anything else, and for a tub with a shower. */
@@ -164,7 +172,7 @@ export function toiletRoom(design: DesignData, it: PlacedItem): number {
   return 24;
 }
 
-const LABEL: Partial<Record<PlacedItem["style"], string>> = { toilet: "toilet", bathtub: "tub", shower: "shower", pedestal_sink: "sink" };
+const LABEL: Partial<Record<PlacedItem["style"], string>> = { toilet: "toilet", bathtub: "tub", shower: "shower", pedestal_sink: "sink", ready_vanity: "vanity" };
 const nameOf = (it: PlacedItem) => LABEL[it.style] ?? it.code;
 
 /** A quarter circle, as points: a door swinging open. */
@@ -182,7 +190,7 @@ export function bathProblems(design: DesignData): Problem[] {
   const out: Problem[] = [];
   const bath = isBath(design);
   const frames = new Map<string, RunFrame>(allFrames(design).map((f) => [f.id, f]));
-  const floor = design.items.filter((i) => i.mountHeight < 12 && frames.has(i.run) && i.style !== "mirror");
+  const floor = design.items.filter((i) => (i.mountHeight < 12 || i.style === "ready_vanity") && frames.has(i.run) && i.style !== "mirror");
   const quad = new Map(floor.map((i) => [i.id, itemQuad(i, frames.get(i.run)!)]));
   const inRoom = (q: Vec[]) => q.every((p) => insideRoom(design.room, p));
   const hits = (q: Vec[], skip: string) => floor.find((o) => o.id !== skip && quadsOverlap(q, quad.get(o.id)!));
@@ -199,15 +207,14 @@ export function bathProblems(design: DesignData): Problem[] {
         if (o.style === "toilet" && o.id > it.id && o.run === it.run && Math.abs(o.offset + o.width / 2 - c) < 30 - 0.01) out.push({ ids: [it.id, o.id], message: `Toilets need 30" center to center` });
       }
     }
-    const sink = bath ? sinkCenter(it) : null;
-    if (it.style === "toilet" || sink !== null) {
-      const mid = sink ?? c;
+    for (const mid of it.style === "toilet" ? [c] : bath ? sinkCenters(it) : []) {
       const half = Math.min(it.width / 2, it.style === "toilet" ? 9 : 12) - 0.1;
       const front = runQuad(f, mid - half, mid + half, it.depth + 0.1, it.depth + FRONT_CLEAR - 0.1);
       const what = it.style === "toilet" ? "toilet" : "sink";
       const hit = hits(front, it.id);
       if (hit) out.push({ ids: [it.id, hit.id], message: `The ${what} needs ${FRONT_CLEAR}" clear in front; the ${nameOf(hit)} is in the way` });
       else if (!inRoom(front)) out.push({ ids: [it.id], message: `The ${what} needs ${FRONT_CLEAR}" clear in front` });
+      if (hit || !inRoom(front)) break; // said once for a vanity with two sinks
     }
     const fc = tubFaucetAt(it);
     if (fc?.mount === "floor") {

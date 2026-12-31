@@ -41,6 +41,7 @@ export const STYLE_LABEL: Record<Style, string> = {
   bathtub: "Bathtub",
   shower: "Shower",
   pedestal_sink: "Pedestal sink",
+  ready_vanity: "Finished vanity",
   mirror: "Mirror",
 };
 

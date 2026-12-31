@@ -23,10 +23,11 @@ import type { SinkSpec } from "@/lib/finishes";
 import { MEP_KINDS, type MepItem } from "@/lib/mep";
 import { BASE_TOP, COUNTER_STYLES, CENTERLINE_STYLES, OVERHANG, applianceDoors, doorReach, centerlines, counterOutlines, openingStops, planLine, planTiers } from "@/lib/plan";
 import { FixturePlan } from "./FixtureArt";
-import { sinkCenter } from "@/lib/bath";
+import { sinkCenter, sinkCenters } from "@/lib/bath";
+import { vanitySpec } from "@/lib/ready-vanities";
 import { centerOf } from "@/lib/plan";
 import type { DrawTarget, ViewProps } from "./ElevationView";
-import { PROBLEM, PaintDefs, SELECT, finishPaint, monoPaint } from "./paint";
+import { PROBLEM, PaintDefs, SELECT, finishPaint, inkOn, monoPaint } from "./paint";
 
 function OpeningPlan({ op, frame, t, solid }: { op: Opening; frame: RunFrame; t: number; solid?: boolean }) {
   const s0 = op.offset;
@@ -181,8 +182,9 @@ export function PlanView({ design, catalog, selectedId, selectedIds, problemIds,
     onTargetDown(e, target);
   };
 
-  const lower = design.items.filter((i) => i.mountHeight === 0);
-  const upper = design.items.filter((i) => i.mountHeight > 0);
+  const hangs = (i: PlacedItem) => i.mountHeight > 0 && i.style !== "ready_vanity"; // a wall-hung vanity is not above anything
+  const lower = design.items.filter((i) => !hangs(i));
+  const upper = design.items.filter(hangs);
 
   // the selected island, or the floor run the selected piece stands on, gets a turn handle
   const selectedItemRun = design.items.find((i) => i.id === selectedId)?.run;
@@ -193,7 +195,10 @@ export function PlanView({ design, catalog, selectedId, selectedIds, problemIds,
     const frame = frames.get(it.run);
     if (!frame) return null;
     const quad = itemQuad(it, frame);
-    const paint = mono ? monoPaint(finishPaint(catalog, design, it)) : finishPaint(catalog, design, it);
+    const own = finishPaint(catalog, design, it);
+    // from above, a finished vanity is its top
+    const top = vanitySpec(it.productId).topHex;
+    const paint = mono ? monoPaint(own) : it.style === "ready_vanity" ? { ...own, color: top, fill: top, ink: inkOn(top) } : own;
     const hidden = mono && planLine(design, it) === "hidden";
     const selected = isSelected(it.id);
     const problem = problemIds?.has(it.id);
@@ -207,6 +212,7 @@ export function PlanView({ design, catalog, selectedId, selectedIds, problemIds,
     const label = it.category === "fixture" ? (it.style === "mirror" ? "" : itemLabel(it)) : itemLabel(it);
     if (it.style === "toilet") { const p = pointOn(frame, it.offset + it.width / 2, 4.4); labelPoint.x = p.x; labelPoint.y = p.y; }
     if (it.style === "shower" || it.style === "bathtub") { const p = pointOn(frame, it.offset + it.width / 2, it.depth * (it.style === "shower" ? 0.76 : 0.5)); labelPoint.x = p.x; labelPoint.y = p.y; }
+    if (it.style === "ready_vanity") { const p = pointOn(frame, it.offset + it.width / 2, it.depth - 1.6); labelPoint.x = p.x; labelPoint.y = p.y; }
     let span = Math.min(it.width, it.depth);
     const bowl = it.category === "vanity" ? sinkCenter(it) : null;
     if (bowl !== null) {
@@ -286,7 +292,7 @@ export function PlanView({ design, catalog, selectedId, selectedIds, problemIds,
       const reachAt = (s: number) => {
         let d = 0;
         for (const i of design.items) {
-          if (i.run !== w.id || i.mountHeight > 0 || i.offset > s + r * 1.2 || i.offset + i.width < s - r * 1.2) continue;
+          if (i.run !== w.id || hangs(i) || i.offset > s + r * 1.2 || i.offset + i.width < s - r * 1.2) continue;
           d = Math.max(d, i.depth + (doorReach(i)?.reach ?? 0));
         }
         for (const op of liveOpenings(design)) {
@@ -576,11 +582,11 @@ export function PlanView({ design, catalog, selectedId, selectedIds, problemIds,
       ) : mono ? (
         <>
           {/* cut at the ceiling: what is under the counter first, then the countertop, then what is seen from above */}
-          {design.items.filter((it) => planLine(design, it) === "hidden").map((it) => drawItem(it, it.mountHeight > 0, "shape"))}
+          {design.items.filter((it) => planLine(design, it) === "hidden").map((it) => drawItem(it, hangs(it), "shape"))}
           {counterOutlines(design, frames).map((q, i) => (
             <polygon key={`ctr-${i}`} points={pointsAttr(q)} fill="none" stroke="#1A1D1F" strokeWidth={0.45} />
           ))}
-          {[...lower, ...upper].filter((it) => planLine(design, it) === "object").map((it) => drawItem(it, it.mountHeight > 0, "shape"))}
+          {[...lower, ...upper].filter((it) => planLine(design, it) === "object").map((it) => drawItem(it, hangs(it), "shape"))}
           {design.items.map((it) => {
             const frame = frames.get(it.run);
             if (!frame) return null;
@@ -595,7 +601,7 @@ export function PlanView({ design, catalog, selectedId, selectedIds, problemIds,
               </g>
             );
           })}
-          {design.items.map((it) => drawItem(it, it.mountHeight > 0, "label"))}
+          {design.items.map((it) => drawItem(it, hangs(it), "label"))}
         </>
       ) : (
         <>
@@ -714,7 +720,7 @@ export function PlanView({ design, catalog, selectedId, selectedIds, problemIds,
                 const centers = new Map<number, { x: number; y: number }>();
                 for (const c of cls) {
                   const key = Math.round(c * 1000) / 1000;
-                  const it = design.items.find((i) => i.run === w.id && Math.abs(centerOf(i) - c) < 0.25);
+                  const it = design.items.find((i) => i.run === w.id && (i.style === "ready_vanity" ? sinkCenters(i) : [centerOf(i)]).some((x) => Math.abs(x - c) < 0.25));
                   centers.set(key, pointOn(w, c, (it?.depth ?? 24) / 2));
                 }
                 tiers.push(<DimChain key="cl" origin={w.origin} u={w.u} o={o} d={d} stops={[0, ...cls, w.length]} fs={fs * 0.8} from={t} centers={centers} />);

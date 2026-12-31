@@ -1,6 +1,7 @@
 // Fill colors and image patterns shared by the top view and the front views.
 
 import type { Catalog, DesignData, DoorStyle, Finish, PlacedItem } from "@/lib/types";
+import { vanitySpec } from "@/lib/ready-vanities";
 
 export const STAINLESS = "#C9CCCE";
 export const LINE = "#1A1D1F";
@@ -48,6 +49,10 @@ export const monoPaint = (p: Paint): Paint => ({ ...p, color: "#FFFFFF", fill: "
 
 export function finishPaint(catalog: Catalog, design: DesignData, item: PlacedItem): Paint {
   if (isAppliance(item)) return { color: STAINLESS, fill: STAINLESS, ink: LINE, doorStyle: "slab" };
+  if (item.style === "ready_vanity") {
+    const { hex } = vanitySpec(item.productId);
+    return { color: hex, fill: hex, ink: inkOn(hex), doorStyle: "slab" };
+  }
   if (item.category === "fixture") return { color: "#FBFBFA", fill: "#FBFBFA", ink: LINE, doorStyle: "slab" };
   const finish = finishFor(catalog, design, item);
   if (!finish) return { color: "#E8E6E0", fill: "#E8E6E0", ink: LINE, doorStyle: "shaker" };

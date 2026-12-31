@@ -21,8 +21,9 @@ import { isWall, pointOn, roomShape, runFrame, type RunFrame, type Vec } from "@
 import { atTop, cabinetTop } from "@/lib/place";
 import { CabinetFront } from "./CabinetFront";
 import { BASE_TOP, OpeningFront, counterRuns, mergeSpans } from "./ElevationView";
-import { BasinTop, ShowerFloor, ShowerFrontGlass, ShowerWallArt, TubTop } from "./FixtureArt";
-import { BUILT_WALL, CURB_H, CURB_W, SEAT_HEIGHT, hasShower, isFreestandingTub, seatRect, showerFront, showerOf, showerSides, sinkCenter, tiledWalls, tubFaucetAt } from "@/lib/bath";
+import { BasinTop, ReadyVanityFront, ShowerFloor, ShowerFrontGlass, ShowerWallArt, TubTop, VanityTop } from "./FixtureArt";
+import { vanitySpec } from "@/lib/ready-vanities";
+import { BUILT_WALL, CURB_H, CURB_W, SEAT_HEIGHT, hasShower, isFreestandingTub, seatRect, showerFront, showerOf, showerSides, sinkCenter, sinkCenters, tiledWalls, tubFaucetAt } from "@/lib/bath";
 import { PaintDefs, counterPaint, finishPaint } from "./paint";
 
 export interface Camera3D {
@@ -283,6 +284,17 @@ function solids(design: DesignData, catalog: Catalog, look: Camera3D["look"], fa
     for (const it of items) {
       const paint = finishPaint(catalog, design, it);
       const fill = color ? paint.color : "#FFFFFF";
+      if (it.style === "ready_vanity") {
+        // the case, with its doors, drawers and top edge on the front, and its sinks on the top
+        const z = it.mountHeight + it.height;
+        const topHex = color ? vanitySpec(it.productId).topHex : "#FFFFFF";
+        const f = boxFaces(frame, it.offset, it.offset + it.width, 0, it.depth, it.mountHeight, z, fill);
+        f[0].detail = { plane: frontPlane(frame, it.depth), node: <ReadyVanityFront item={it} fill={fill} ink={color ? paint.ink : LINE} Y={(h) => -h} faucets={false} /> };
+        f[4] = { ...f[4], fill: topHex, detail: { plane: topPlane(frame, z), node: <VanityTop item={it} w={0.3} /> } };
+        const after = sinkCenters(it).map((c) => [flat(pointOn(frame, c, 2.5), z), flat(pointOn(frame, c, 2.5), z + 6), flat(pointOn(frame, c, 7), z + 6), flat(pointOn(frame, c, 7), z + 5)]);
+        parts.push({ key: `item-${it.id}`, axes: [frame.u, frame.n], faces: f, after });
+        continue;
+      }
       if (it.category === "fixture") {
         parts.push(...fixtureSolids(design, it, frame, color));
         continue;

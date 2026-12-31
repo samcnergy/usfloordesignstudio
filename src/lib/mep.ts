@@ -14,7 +14,7 @@ import { islandRect, roomShape, runFrame, pointOn, insideRoom, type Vec } from "
 import { BASE_TOP, COUNTER_STYLES } from "./plan";
 import type { DesignData, PlacedItem } from "./types";
 import { liveOpenings } from "./types";
-import { hasShower, isBath, showerInside, showerOf, sinkCenter, tubFaucetAt } from "./bath";
+import { hasShower, isBath, showerInside, showerOf, sinkCenters, tubFaucetAt } from "./bath";
 import { isFreestandingTub } from "./fixtures";
 
 export type MepGroup = "mechanical" | "electrical" | "lighting" | "plumbing";
@@ -408,12 +408,15 @@ function layoutBathMep(design: DesignData, makeId: () => string): { mep: MepData
     const wall = f.kind === "wall" ? f.id : null;
     const c = it.offset + it.width / 2;
     const at = (s: number, t: number) => pointOn(f, s, t);
-    const sink = sinkCenter(it);
-    if (sink !== null && wall) {
-      // beside the bowl, over the counter: on the vanity's roomier side
+    const bowls = wall ? sinkCenters(it) : [];
+    if (bowls.length) {
+      // beside the bowl, over the counter: on the vanity's roomier side, or between two sinks
+      const sink = bowls[0];
       const right = it.offset + it.width - sink >= sink - it.offset;
-      const s = right ? Math.min(f.length - 3, sink + 14) : Math.max(3, sink - 14);
+      const s = bowls.length > 1 ? (sink + bowls[1]) / 2 : right ? Math.min(f.length - 3, sink + 14) : Math.max(3, sink - 14);
       add({ kind: "duplex", tag: "GFCI", aff: "Over the counter, within 36\" of the sink", wall, offset: s });
+    }
+    for (const sink of bowls) {
       add({ kind: "supply_valve", tag: "LAV", aff: "Under the sink, hot and cold", wall, offset: sink });
       const dr = at(sink, it.depth * 0.55);
       add({ kind: "drain", tag: "LAV", aff: "Trap under the sink", x: dr.x, y: dr.y });

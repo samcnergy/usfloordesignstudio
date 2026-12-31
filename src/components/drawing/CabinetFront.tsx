@@ -6,7 +6,7 @@
 
 import type { ReactNode } from "react";
 import type { DesignData, DoorStyle, PlacedItem } from "@/lib/types";
-import { FixtureFront } from "./FixtureArt";
+import { FixtureFront, ReadyVanityFront } from "./FixtureArt";
 import type { Paint } from "./paint";
 
 const REVEAL = 0.25;
@@ -440,6 +440,7 @@ export function CabinetFront({ item, paint, Y, swing = true, design }: { item: P
 
   if (item.style === "hood") return <HoodShape x={ox} w={item.width} z0={z0} h={item.height} Y={Y} />;
 
+  if (item.style === "ready_vanity") return <ReadyVanityFront item={item} fill={paint.fill} ink={paint.fill === "#FFFFFF" ? "#1A1D1F" : paint.ink} Y={Y} />;
   if (item.category === "fixture") return <FixtureFront item={item} design={design} Y={Y} />;
 
   const { faces, extras, toe } = frontFaces(item);

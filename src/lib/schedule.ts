@@ -9,6 +9,7 @@ import { planOrder } from "./plan";
 import { roomName } from "./sheets";
 import { showerSummary } from "./bath";
 import type { Catalog, DesignData } from "./types";
+import { vanityNote, vanitySpec } from "./ready-vanities";
 import { fmtIn } from "./units";
 
 export interface ScheduleRow {
@@ -27,7 +28,7 @@ export interface ScheduleRow {
 
 export function finishName(catalog: Catalog, design: DesignData, finishId: string | null, category: string, productId?: string): string {
   if (category === "appliance") return "Appliance";
-  if (category === "fixture") return "";
+  if (category === "fixture") return productId?.startsWith("rv-") ? vanitySpec(productId).finish : "";
   const own = catalog.finishes.find((x) => x.id === finishId) ?? catalog.finishes.find((x) => x.id === design.finishId);
   if (own) return own.name;
   const lineId = catalog.products.find((p) => p.id === productId)?.line_id ?? design.lineId;
@@ -65,7 +66,7 @@ export function buildSchedule(catalog: Catalog, design: DesignData): ScheduleRow
     const label = itemLabel(it);
     const finish = finishName(catalog, design, it.finishId, it.category, it.productId);
     const line = lineLabel(catalog, it.productId, it.lineName);
-    const notes = it.category === "fixture" ? showerSummary(design, it) : changes(catalog, it);
+    const notes = it.style === "ready_vanity" ? [vanityNote(it), changes(catalog, it)].filter(Boolean).join("; ") : it.category === "fixture" ? showerSummary(design, it) : changes(catalog, it);
     const key = `${label}|${line}|${finish}|${it.width}|${it.height}|${it.depth}|${notes}`;
     const existing = rows.get(key);
     const loc = runLabel(design, it.run);

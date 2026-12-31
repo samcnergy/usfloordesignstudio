@@ -6,8 +6,9 @@ import type { ReactNode } from "react";
 import type { DesignData, PlacedItem } from "@/lib/types";
 import type { RunFrame } from "@/lib/geometry";
 import {
-  BUILT_WALL, CURB_H, CURB_W, SEAT_DEPTH, SEAT_HEIGHT, hasShower, isFreestandingTub, seatRect, showerFront, showerInside, showerOf, showerSides, sinkCenter, tubFaucetAt, tiledWalls, type ShowerWall,
+  BUILT_WALL, CURB_H, CURB_W, SEAT_DEPTH, SEAT_HEIGHT, hasShower, isFreestandingTub, seatRect, showerFront, showerInside, showerOf, showerSides, sinkCenter, sinkCenters, tubFaucetAt, tiledWalls, type ShowerWall,
 } from "@/lib/bath";
+import { VANITY_TOP, vanityFronts, vanitySpec } from "@/lib/ready-vanities";
 
 const INK = "#1A1D1F";
 const SOFT = "#8A8D90";
@@ -23,6 +24,88 @@ export function BasinTop({ x, depth, w = 0.35 }: { x: number; depth: number; w?:
       <ellipse cx={x} cy={cy} rx={8.5} ry={6.2} />
       <circle cx={x} cy={cy} r={0.9} />
       <path d={`M ${x} ${depth * 0.12} V ${cy - 3.4}`} strokeWidth={w * 2} />
+    </g>
+  );
+}
+
+/** The top of a finished vanity from above: its sinks and faucets. */
+export function VanityTop({ item, w = 0.35 }: { item: PlacedItem; w?: number }) {
+  const { front } = vanitySpec(item.productId);
+  const D = item.depth;
+  // an apron sink comes through the front edge
+  const apron = front.includes("a");
+  const y0 = D * 0.27;
+  const y1 = apron ? D : D - 3;
+  return (
+    <g fill="none" stroke={INK} strokeWidth={w}>
+      {sinkCenters(item).map((x) => {
+        const half = Math.min(apron ? 11 : 9, item.width * 0.36);
+        return (
+          <g key={x}>
+            <rect x={x - half} y={y0} width={half * 2} height={y1 - y0} rx={1.5} />
+            <circle cx={x} cy={(y0 + y1) / 2} r={0.9} />
+            <path d={`M ${x} ${D * 0.12} V ${y0 + 2}`} strokeWidth={w * 2} />
+          </g>
+        );
+      })}
+    </g>
+  );
+}
+
+/** A finished vanity from the front, at its place on the wall. White fill draws it as lines only. */
+export function ReadyVanityFront({ item, fill, ink, Y, faucets = true }: { item: PlacedItem; fill: string; ink: string; Y: (z: number) => number; faucets?: boolean }) {
+  const sp = vanitySpec(item.productId);
+  const mono = fill === "#FFFFFF";
+  const x = item.offset;
+  const w = item.width;
+  const z0 = item.mountHeight;
+  const top = z0 + item.height;
+  const under = top - VANITY_TOP;
+  const low = z0 + { legs: 5, plinth: 3.5, flush: 1, shelf: item.height * 0.3, none: 0 }[sp.base];
+  const rail = 0.75;
+  const box = { x: x + rail, w: w - rail * 2, z: low + rail, h: under - low - rail * 1.5 };
+  const topFill = mono ? "#FFFFFF" : sp.topHex;
+  const line = { stroke: INK, strokeWidth: 0.35 };
+  const pull = (cx: number, z: number, up: boolean, k: string) => (up ? <path key={k} d={`M ${cx} ${Y(z)} v 3.5`} /> : <path key={k} d={`M ${cx - 1.75} ${Y(z)} h 3.5`} />);
+  return (
+    <g>
+      {sp.base === "legs" && [x, x + w - 2].map((a) => <rect key={a} x={a} y={Y(low)} width={2} height={low} fill={fill} {...line} />)}
+      {(sp.base === "plinth" || sp.base === "flush") && <rect x={x + 0.75} y={Y(low)} width={w - 1.5} height={low} fill={fill} {...line} />}
+      {sp.base === "shelf" && (
+        <g {...line}>
+          <rect x={x} y={Y(low)} width={w} height={low} fill={mono ? "#FFFFFF" : "#00000022"} stroke="none" />
+          <rect x={x} y={Y(5)} width={w} height={1.75} fill={fill} />
+          {[x, x + w - 2].map((a) => <rect key={a} x={a} y={Y(low)} width={2} height={low} fill={fill} />)}
+        </g>
+      )}
+      <rect x={x} y={Y(under)} width={w} height={under - low} fill={fill} {...line} />
+      {vanityFronts(sp.front).map((f, i) => {
+        const a = box.x + f.x0 * box.w + 0.2;
+        const b = box.x + f.x1 * box.w - 0.2;
+        const lo = box.z + f.y0 * box.h + 0.2;
+        const hi = box.z + f.y1 * box.h - 0.2;
+        const mid = (a + b) / 2;
+        // an apron sink's front, up through the top
+        if (f.kind === "apron") return <rect key={i} x={a} y={Y(top)} width={b - a} height={top - lo} fill={mono ? "#FFFFFF" : "#FBFBFA"} {...line} />;
+        return (
+          <g key={i} fill="none" stroke={ink} strokeWidth={0.3}>
+            <rect x={a} y={Y(hi)} width={b - a} height={hi - lo} />
+            {f.kind === "pair" && <path d={`M ${mid} ${Y(hi)} V ${Y(lo)}`} />}
+            <g strokeWidth={0.8}>
+              {f.kind === "drawer" && pull(mid, hi - Math.min(2, (hi - lo) / 2), false, "d")}
+              {f.kind === "door" && pull(b - 1.5, hi - 1.5, true, "l")}
+              {f.kind === "pair" && [pull(mid - 1.2, hi - 1.5, true, "a"), pull(mid + 1.2, hi - 1.5, true, "b")]}
+            </g>
+          </g>
+        );
+      })}
+      {/* the top, broken where an apron sink stands in it */}
+      {(() => {
+        const cuts = vanityFronts(sp.front).filter((f) => f.kind === "apron").map((f) => [box.x + f.x0 * box.w + 0.2, box.x + f.x1 * box.w - 0.2]);
+        const edges = [x, ...cuts.flat(), x + w];
+        return Array.from({ length: edges.length / 2 }, (_, i) => <rect key={i} x={edges[i * 2]} y={Y(top)} width={Math.max(0, edges[i * 2 + 1] - edges[i * 2])} height={VANITY_TOP} fill={topFill} {...line} />);
+      })()}
+      {faucets && sinkCenters(item).map((c) => <path key={c} d={`M ${c} ${Y(top)} v -6 m -2.5 0 h 5`} fill="none" stroke="#6A6E72" strokeWidth={0.9} strokeLinecap="round" />)}
     </g>
   );
 }
@@ -135,6 +218,7 @@ export function FixturePlan({ design, item, frame }: { design: DesignData; item:
   let art: ReactNode = null;
   if (item.style === "toilet") art = <ToiletTop x={c} d={item.depth} />;
   else if (item.style === "pedestal_sink" || (item.category === "vanity" && sinkCenter(item) !== null)) art = <BasinTop x={sinkCenter(item) ?? c} depth={item.depth} />;
+  else if (item.style === "ready_vanity") art = <VanityTop item={item} />;
   else if (item.style === "bathtub") {
     art = (
       <>

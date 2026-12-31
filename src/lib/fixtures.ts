@@ -7,6 +7,8 @@
 
 import type { Catalog, PlacedItem, Product, ShowerSpec, Style, TubFaucet } from "./types";
 
+import { READY_VANITIES, VANITY_PRODUCT_LINE } from "./ready-vanities";
+
 export const FIXTURE_LINE = "built-in-bath";
 const MAKER = "built-in";
 
@@ -39,8 +41,8 @@ export function withFixtures(c: Catalog): Catalog {
   return {
     ...c,
     manufacturers: [...c.manufacturers, { id: MAKER, name: "Generic", website: null, notes: null, sort: 999, active: true }],
-    lines: [...c.lines, { id: FIXTURE_LINE, manufacturer_id: MAKER, name: "Bath fixtures", construction: "other", features: null, sort: 999, active: true }],
-    products: [...c.products, ...FIXTURES],
+    lines: [...c.lines, { id: FIXTURE_LINE, manufacturer_id: MAKER, name: "Bath fixtures", construction: "other", features: null, sort: 999, active: true }, { ...VANITY_PRODUCT_LINE, manufacturer_id: MAKER }],
+    products: [...c.products, ...FIXTURES, ...READY_VANITIES],
   };
 }
 

@@ -15,6 +15,7 @@ import { fillLine, fillWall } from "@/lib/fill";
 import { KitchenWizard } from "./KitchenWizard";
 import { BathWizard } from "./BathWizard";
 import { FixtureInspector } from "./FixtureInspector";
+import { VANITY_LINE, VANITY_SIZES, vanitySize } from "@/lib/ready-vanities";
 import { FIXTURE_LINE, FIXTURE_PICKS, PICK_NAME, withFixtureParts, withFixtures } from "@/lib/fixtures";
 import { isBath, roomTypeOf, showerSides } from "@/lib/bath";
 import { ROOM_NAME } from "@/lib/sheets";
@@ -72,7 +73,11 @@ const CATEGORY_LABEL: Record<Category, string> = {
   fixture: "Toilets, tubs, showers and mirrors",
 };
 const CATEGORY_ORDER: Category[] = ["base", "wall", "tall", "vanity", "filler", "panel", "appliance", "fixture", "accessory"];
+const collection = (p: Product) => p.name.split(/ \d/)[0];
 const BATH_ORDER: Category[] = ["fixture", "vanity", "filler", "panel", "tall", "wall", "base", "accessory", "appliance"];
+// the finished vanities get their own heading, first among the cabinets of a bathroom
+const KITCHEN_GROUPS: (Category | "ready")[] = [...CATEGORY_ORDER, "ready"];
+const BATH_GROUPS: (Category | "ready")[] = ["fixture", "ready", ...BATH_ORDER.slice(1)];
 
 /** "Top King American Style", or just the line name for the generic appliance line. */
 export function lineTitle(catalog: Catalog, line: ProductLine | undefined): string {
@@ -1577,9 +1582,10 @@ function ProductPicker({
   target: string;
   bath: boolean;
 }) {
-  const [open, setOpen] = useState<Set<Category>>(new Set(bath ? ["fixture", "vanity"] : ["base"]));
+  const [open, setOpen] = useState<Set<Category | "ready">>(new Set(bath ? ["fixture", "ready"] : ["base"]));
+  const [size, setSize] = useState<number | null>(null);
   const q = search.trim().toLowerCase();
-  const inLine = catalog.products.filter((p) => p.line_id === lineId || p.category === "appliance" || p.line_id === FIXTURE_LINE);
+  const inLine = catalog.products.filter((p) => p.line_id === lineId || p.category === "appliance" || p.line_id === FIXTURE_LINE || p.line_id === VANITY_LINE);
   const matches = q
     ? inLine.filter((p) => p.sku.toLowerCase().includes(q) || p.name.toLowerCase().includes(q) || (p.description ?? "").toLowerCase().includes(q))
     : inLine;
@@ -1600,9 +1606,10 @@ function ProductPicker({
       </label>}
       <input className="input" type="search" placeholder="Search SKU or name, e.g. W3036" value={search} onChange={(e) => onSearch(e.target.value)} aria-label="Search products" />
       {!lines.length && <p className="muted">No cabinets in the catalog yet. An admin can add them under Catalog &gt; Import.</p>}
-      {(bath ? BATH_ORDER : CATEGORY_ORDER).map((cat) => {
+      {(bath ? BATH_GROUPS : KITCHEN_GROUPS).map((cat) => {
         const picks = cat === "fixture" && !q;
-        const list = sorted.filter((p) => p.category === cat && (!picks || FIXTURE_PICKS.includes(p.id)));
+        const ready = cat === "ready";
+        const list = ready ? sorted.filter((p) => p.line_id === VANITY_LINE && (q || !size || vanitySize(p) === size)) : sorted.filter((p) => p.category === cat && p.line_id !== VANITY_LINE && (!picks || FIXTURE_PICKS.includes(p.id)));
         if (!list.length) return null;
         const isOpen = q !== "" || open.has(cat);
         return (
@@ -1619,18 +1626,25 @@ function ProductPicker({
                 })
               }
             >
-              <span>{CATEGORY_LABEL[cat]}</span>
+              <span>{ready ? "Finished vanities" : cat === "vanity" ? "Vanity cabinets" : CATEGORY_LABEL[cat]}</span>
               <span className="muted">
                 {list.length} {isOpen ? "\u2212" : "+"}
               </span>
             </button>
+            {isOpen && ready && !q && (
+              <div className="chips chips-sizes" role="group" aria-label="Vanity width" style={{ marginBottom: 8 }}>
+                {[null, ...VANITY_SIZES].map((s) => (
+                  <button key={s ?? "all"} className={`chip chip-size ${size === s ? "chip-on" : ""}`} aria-pressed={size === s} onClick={() => setSize(s)}>{s ? `${s}"` : "All"}</button>
+                ))}
+              </div>
+            )}
             {isOpen && (
               <div className="prod-list">
                 {list.map((p) => (
                   <button key={p.id} className="prod-row" onClick={() => onAdd(p)} draggable={p.placeable}
                     onDragStart={(e) => { e.dataTransfer.setData("text/x-product", p.id); e.dataTransfer.effectAllowed = "copy"; }}
                     title={`${p.description ?? p.name}\n${p.placeable ? `Click to add to ${target}, or drag it onto a wall` : "Click to add to the order list"}`}>
-                    {p.category === "fixture" ? <span className="prod-fixture">{picks ? PICK_NAME[p.id] : p.name}</span> : <>
+                    {p.category === "fixture" && !ready ? <span className="prod-fixture">{picks ? PICK_NAME[p.id] : p.name}</span> : <>
                     {p.image_url ? (
                       // eslint-disable-next-line @next/next/no-img-element
                       <img src={p.image_url} alt="" className="prod-thumb" loading="lazy" />
@@ -1638,8 +1652,8 @@ function ProductPicker({
                       <span className="prod-thumb prod-thumb-empty">{p.sku.slice(0, 3)}</span>
                     )}
                     <span className="prod-text">
-                      <span className="prod-sku">{p.sku}</span>
-                      <span className="prod-name">{p.name}</span>
+                      <span className="prod-sku">{ready ? p.name.split(" vanity, ")[0] : p.sku}</span>
+                      <span className="prod-name">{ready ? p.name.split(" vanity, ")[1] : p.name}</span>
                     </span>
                     <span className="prod-dims tabular">{dims(p)}</span>
                     </>}
@@ -1687,7 +1701,7 @@ function ItemInspector({
   // other sizes of the same kind of piece in the same line, for a one-click swap
   const siblings = product
     ? catalog.products
-        .filter((p) => p.line_id === product.line_id && p.style === product.style && p.category === product.category && p.placeable && p.width !== null)
+        .filter((p) => p.line_id === product.line_id && p.style === product.style && p.category === product.category && p.placeable && p.width !== null && (p.style !== "ready_vanity" || collection(p) === collection(product)))
         .sort((a, b) => (a.height ?? 0) - (b.height ?? 0) || (a.width ?? 0) - (b.width ?? 0) || a.sku.localeCompare(b.sku))
     : [];
   const frame = runFrame(design, item.run);
@@ -1754,7 +1768,7 @@ function ItemInspector({
 
       {siblings.length > 1 && (
         <div className="field">
-          <span className="field-label">Other sizes</span>
+          <span className="field-label">{item.style === "ready_vanity" ? "Same collection" : "Other sizes"}</span>
           <div className="chips">
             {siblings.map((p) => (
               <button
@@ -1763,7 +1777,7 @@ function ItemInspector({
                 onClick={() => swap(p)}
                 title={`${p.name}: ${dims(p)}`}
               >
-                {p.category === "fixture" ? `${p.width} x ${p.style === "mirror" ? p.height : p.depth}` : p.sku}
+                {p.style === "ready_vanity" ? p.name.replace(" vanity", "") : p.category === "fixture" ? `${p.width} x ${p.style === "mirror" ? p.height : p.depth}` : p.sku}
               </button>
             ))}
           </div>
@@ -1799,7 +1813,7 @@ function ItemInspector({
         </div>
       )}
 
-      {wallHung && (
+      {wallHung && item.style !== "ready_vanity" && (
         <div className="field">
           <span className="field-label">Top of the piece</span>
           <div className="chips">

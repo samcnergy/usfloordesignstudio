@@ -37,6 +37,7 @@ export type Style =
   | "bathtub"
   | "shower"
   | "pedestal_sink"
+  | "ready_vanity"
   | "mirror";
 
 /** The styles a catalog product can have; the bathroom fixtures are built in. */
