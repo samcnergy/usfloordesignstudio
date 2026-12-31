@@ -1399,10 +1399,6 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
                 const run = itemRun(design, selectedItem);
                 if (run) apply((d) => turnRun(d, run.id, angle));
               }}
-              place={(patch) => {
-                const run = itemRun(design, selectedItem);
-                if (run) updateIsland(run.id, patch);
-              }}
               duplicate={() => {
                 const copy: PlacedItem = { ...selectedItem, id: uid() };
                 copy.offset = firstFreeOffset(design, copy.run, copy.width, [copy.mountHeight, copy.mountHeight + copy.height]);
@@ -1664,7 +1660,6 @@ function ItemInspector({
   duplicate,
   lift,
   turn,
-  place,
 }: {
   item: PlacedItem;
   design: DesignData;
@@ -1676,7 +1671,6 @@ function ItemInspector({
   duplicate: () => void;
   lift: () => void;
   turn: (angle: number) => void;
-  place: (p: { x?: number; y?: number }) => void;
 }) {
   const product = catalog.products.find((p) => p.id === item.productId);
   const line = catalog.lines.find((l) => l.id === product?.line_id);
@@ -1767,12 +1761,7 @@ function ItemInspector({
       )}
 
       <div className="grid2">
-        {onFloorRun && alone ? (
-          <>
-            <LengthInput id="it-x" label="Across from corner A" value={onFloorRun.x} onChange={(v) => place({ x: v })} hint="Back left corner of the piece" />
-            <LengthInput id="it-y" label="Down from Wall A" value={onFloorRun.y} onChange={(v) => place({ y: v })} />
-          </>
-        ) : (
+        {!(onFloorRun && alone) && (
           <LengthInput id="it-off" label="From left end" value={item.offset} onChange={(v) => update({ offset: v })} hint={rightGap !== null ? `${fmtIn(rightGap)} to right end` : undefined} />
         )}
         <LengthInput id="it-w" label="Exact width" value={item.width} min={0.5} max={120} onChange={(v) => update({ width: v })} />
@@ -1970,10 +1959,6 @@ function IslandInspector({ island, update, turn, remove }: { island: Island; upd
         <span className="field-label">Name</span>
         <input className="input" value={island.name} onChange={(e) => update({ name: e.target.value || "Island" })} />
       </label>
-      <div className="grid2">
-        <LengthInput id="is-x" label="Across from corner A" value={island.x} onChange={(v) => update({ x: v })} hint="Back left corner, measured from the left end of Wall A" />
-        <LengthInput id="is-y" label="Down from Wall A" value={island.y} onChange={(v) => update({ y: v })} />
-      </div>
       <div className="field">
         <span className="field-label">Angle</span>
         <AngleInput id="is-ang" value={island.rotation} onChange={turn} />
