@@ -446,6 +446,20 @@ function drawOrder(parts: Solid[], c: ReturnType<typeof camera>, view: Vec): Sol
     // over one another: the lower piece first
     if (a.z1 <= b.z0 + EPS) return -1;
     if (b.z1 <= a.z0 + EPS) return 1;
+    // a piece that runs a little into a wall inside the room stands on the side of it most of the piece is on
+    if (a.s.key.startsWith("in-") || b.s.key.startsWith("in-")) {
+      let least = Infinity;
+      for (const k of (a.s.key.startsWith("in-") ? a : b).s.axes) {
+        const [a0, a1] = span(a, k);
+        const [b0, b1] = span(b, k);
+        const along = k.x * view.x + k.y * view.y;
+        if (Math.abs(along) < 1e-6) continue;
+        for (const [into, side] of [[a1 - b0, along > 0 ? 1 : -1], [b1 - a0, along > 0 ? -1 : 1]]) {
+          if (into < least) { least = into; separated = side; }
+        }
+      }
+      return separated;
+    }
     return 0;
   };
   // Draw the farthest piece that nothing still waiting has to come before.
