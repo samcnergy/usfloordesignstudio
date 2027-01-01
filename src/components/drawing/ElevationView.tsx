@@ -15,7 +15,7 @@ import { DimH, DimV } from "./dims";
 import { PaintDefs, PROBLEM, SELECT, counterPaint, finishPaint, monoPaint } from "./paint";
 
 // "turn" is the grip behind a free standing run in the top view; its id is the run's.
-export type DrawTarget = { kind: "item" | "opening" | "island" | "wall" | "turn" | "mep" | "partition" | "end0" | "end1" | "note" | "tip"; id: string };
+export type DrawTarget = { kind: "item" | "opening" | "island" | "wall" | "turn" | "mep" | "partition" | "end0" | "end1" | "note" | "tip" | "faucet"; id: string };
 
 export interface ViewProps {
   design: DesignData;

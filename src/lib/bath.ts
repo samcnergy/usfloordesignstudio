@@ -12,7 +12,7 @@
 
 import { vanitySpec } from "./ready-vanities";
 import { allFrames, insideRoom, itemQuad, onOpenFloor, partitionQuad, pointOn, quadsOverlap, roomShape, runFrame, runQuad, sinkHost, type Problem, type RunFrame, type Vec } from "./geometry";
-import type { DesignData, PlacedItem, RoomType, ShowerSpec } from "./types";
+import type { DesignData, PlacedItem, RoomType, ShowerSpec, TubFaucet } from "./types";
 import { liveOpenings } from "./types";
 import { fmtIn } from "./units";
 import { defaultShower, defaultTubFaucet, isFreestandingTub } from "./fixtures";
@@ -57,16 +57,40 @@ export function sinkCenters(it: PlacedItem): number[] {
   return c === null ? [] : [c];
 }
 
+type FaucetSpot = { mount: TubFaucet["mount"]; s: number; t: number };
+
 /** Where a tub's faucet stands, along the wall and out from it; null for anything else, and for a tub with a shower. */
-export function tubFaucetAt(it: PlacedItem): { mount: "floor" | "wall" | "deck"; s: number; t: number } | null {
+export function tubFaucetAt(it: PlacedItem): FaucetSpot | null {
   if (it.style !== "bathtub" || it.shower) return null;
-  const { mount, side } = it.tubFaucet ?? defaultTubFaucet(it);
+  const { mount, side, at } = it.tubFaucet ?? defaultTubFaucet(it);
   const c = it.offset + it.width / 2;
+  if (at) return faucetSpot(it, mount, c + at.s, it.depth / 2 + at.t);
   if (mount === "wall") return { mount, s: c, t: 0 };
   const g = mount === "floor" ? 4 : -2;
   if (side === "left") return { mount, s: it.offset - g, t: it.depth / 2 };
   if (side === "right") return { mount, s: it.offset + it.width + g, t: it.depth / 2 };
   return { mount, s: c, t: side === "back" ? -g : it.depth + g };
+}
+
+/** The closest place to (s, t) a faucet of this kind can stand: anywhere on the floor clear of the tub, along the wall, or around the rim. */
+function faucetSpot(it: PlacedItem, mount: TubFaucet["mount"], s: number, t: number): FaucetSpot {
+  const s1 = it.offset + it.width;
+  if (mount === "wall") return { mount, s: Math.max(it.offset + 2, Math.min(s1 - 2, s)), t: 0 };
+  const g = mount === "floor" ? 2.5 : -2;
+  const [x0, x1, y0, y1] = [it.offset - g, s1 + g, -g, it.depth + g];
+  if (mount === "deck") { s = Math.max(x0, Math.min(x1, s)); t = Math.max(y0, Math.min(y1, t)); }
+  else if (s <= x0 || s >= x1 || t <= y0 || t >= y1) return { mount, s, t };
+  const near = Math.min(s - x0, x1 - s, t - y0, y1 - t);
+  if (near === s - x0) return { mount, s: x0, t };
+  if (near === x1 - s) return { mount, s: x1, t };
+  return { mount, s, t: near === t - y0 ? y0 : y1 };
+}
+
+/** Where the faucet's spout ends: over the tub, by the shortest way in. */
+export function tubSpoutEnd(it: PlacedItem, f: FaucetSpot): { s: number; t: number } {
+  const inset = f.mount === "floor" ? 4 : 8;
+  const into = (v: number, lo: number, hi: number) => (lo > hi ? (lo + hi) / 2 : Math.max(lo, Math.min(hi, v)));
+  return { s: into(f.s, it.offset + inset, it.offset + it.width - inset), t: into(f.t, inset, it.depth - inset) };
 }
 
 /** What stands at each end of a shower: a wall of the room, glass, or a wall built for it. */
@@ -230,7 +254,7 @@ export function bathProblems(design: DesignData): Problem[] {
     if (fc?.mount === "floor") {
       const spot = runQuad(f, fc.s - 1.5, fc.s + 1.5, fc.t - 1.5, fc.t + 1.5);
       const hit = hits(spot, it.id);
-      if (!inRoom(spot)) out.push({ ids: [it.id], message: "The tub's floor faucet lands in a wall. Pick another side, or move the tub off the wall" });
+      if (!inRoom(spot)) out.push({ ids: [it.id], message: "The tub's floor faucet lands in a wall. Drag it clear, or move the tub off the wall" });
       else if (hit) out.push({ ids: [it.id, hit.id], message: `The tub's floor faucet lands on the ${nameOf(hit)}` });
     }
     if (it.style === "shower") {

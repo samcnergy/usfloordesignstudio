@@ -6,7 +6,7 @@ import type { ReactNode } from "react";
 import type { DesignData, PlacedItem } from "@/lib/types";
 import { sinkHost, type RunFrame } from "@/lib/geometry";
 import {
-  BUILT_WALL, CURB_H, CURB_W, SEAT_DEPTH, SEAT_HEIGHT, hasShower, isFreestandingTub, seatRect, showerFront, showerInside, showerOf, showerSides, sinkCenter, sinkCenters, tubFaucetAt, tiledWalls, type ShowerWall,
+  BUILT_WALL, CURB_H, CURB_W, SEAT_DEPTH, SEAT_HEIGHT, hasShower, isFreestandingTub, seatRect, showerFront, showerInside, showerOf, showerSides, sinkCenter, sinkCenters, tubFaucetAt, tubSpoutEnd, tiledWalls, type ShowerWall,
 } from "@/lib/bath";
 import { VANITY_TOP, vanityFronts, vanitySpec } from "@/lib/ready-vanities";
 
@@ -200,12 +200,10 @@ function ShowerParts({ design, item }: { design: DesignData; item: PlacedItem })
 function TubFaucetTop({ item }: { item: PlacedItem }) {
   const f = tubFaucetAt(item);
   if (!f) return null;
-  const c = { x: item.offset + item.width / 2, y: item.depth / 2 };
-  const d = Math.hypot(c.x - f.s, c.y - f.t) || 1;
-  const reach = f.mount === "wall" ? 9 : 8;
+  const end = tubSpoutEnd(item, f);
   return (
     <g stroke={INK} strokeWidth={0.35} fill="#FFFFFF">
-      <path d={`M ${f.s} ${f.t} L ${f.s + ((c.x - f.s) / d) * reach} ${f.t + ((c.y - f.t) / d) * reach}`} strokeWidth={1} />
+      <path d={`M ${f.s} ${f.t} L ${end.s} ${end.t}`} strokeWidth={1} />
       <circle cx={f.s} cy={f.t} r={1.8} />
     </g>
   );
@@ -384,11 +382,11 @@ export function FixtureFront({ item, design, Y }: { item: PlacedItem; design?: D
     const x = fc.s - item.offset;
     const z0 = fc.mount === "floor" ? 0 : h;
     const top = fc.mount === "floor" ? h + 12 : h + 6;
-    const dir = x > c ? -1 : 1;
+    const reach = tubSpoutEnd(item, fc).s - fc.s; // none when the spout comes straight at you
     return (
       <g transform={`translate(${item.offset} 0)`}>
         {art}
-        <path d={`M ${x} ${Y(z0)} V ${Y(top)} H ${x + dir * 7} v 2`} fill="none" stroke="#6A6E72" strokeWidth={1.1} strokeLinejoin="round" />
+        <path d={`M ${x} ${Y(z0)} V ${Y(top)} ${Math.abs(reach) < 1 ? "m -1.6 0 h 3.2 m -1.6 0" : `h ${reach}`} v 2`} fill="none" stroke="#6A6E72" strokeWidth={1.1} strokeLinejoin="round" />
         {fc.mount === "floor" && <path d={`M ${x - 2.2} ${Y(0)} h 4.4`} stroke={INK} strokeWidth={0.6} />}
       </g>
     );

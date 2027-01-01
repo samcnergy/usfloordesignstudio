@@ -23,7 +23,7 @@ import { CabinetFront } from "./CabinetFront";
 import { BASE_TOP, OpeningFront, counterRuns, mergeSpans } from "./ElevationView";
 import { BasinTop, ReadyVanityFront, ShowerFloor, ShowerFrontGlass, ShowerWallArt, TubTop, VanityTop } from "./FixtureArt";
 import { vanitySpec } from "@/lib/ready-vanities";
-import { BUILT_WALL, CURB_H, CURB_W, SEAT_HEIGHT, hasShower, isFreestandingTub, seatRect, showerFront, showerOf, showerSides, sinkCenter, sinkCenters, tiledWalls, tubFaucetAt } from "@/lib/bath";
+import { BUILT_WALL, CURB_H, CURB_W, SEAT_HEIGHT, hasShower, isFreestandingTub, seatRect, showerFront, showerOf, showerSides, sinkCenter, sinkCenters, tiledWalls, tubFaucetAt, tubSpoutEnd } from "@/lib/bath";
 import { FloorPattern } from "./FinishSymbols";
 import { PaintDefs, counterPaint, finishPaint } from "./paint";
 
@@ -159,13 +159,15 @@ function fixtureSolids(design: DesignData, it: PlacedItem, frame: RunFrame, colo
     const z0 = fc.mount === "floor" ? 0 : it.height;
     const top = fc.mount === "floor" ? it.height + 12 : it.height + 6;
     const steel = color ? "#A9ADB0" : "#FFFFFF";
-    const cx = c - fc.s, cy = D / 2 - fc.t;
-    const along = Math.abs(cx) > Math.abs(cy);
-    const q = 8 * Math.sign(along ? cx : cy);
-    put("faucet", boxFaces(frame, fc.s - 0.8, fc.s + 0.8, Math.max(0, fc.t - 0.8), fc.t + 0.8, z0, top, steel));
-    put("spout", along
-      ? boxFaces(frame, Math.min(fc.s, fc.s + q), Math.max(fc.s, fc.s + q), fc.t - 0.8, fc.t + 0.8, top, top + 1.4, steel)
-      : boxFaces(frame, fc.s - 0.8, fc.s + 0.8, Math.min(fc.t, fc.t + q), Math.max(fc.t, fc.t + q), top, top + 1.4, steel));
+    put("faucet", boxFaces(frame, fc.s - 0.8, fc.s + 0.8, fc.t - 0.8, fc.t + 0.8, z0, top, steel));
+    // the spout on a line of its own, so it can run at an angle
+    const from = pointOn(frame, fc.s, fc.t);
+    const end = tubSpoutEnd(it, fc);
+    const to = pointOn(frame, end.s, end.t);
+    const len = Math.hypot(to.x - from.x, to.y - from.y) || 1;
+    const u = { x: (to.x - from.x) / len, y: (to.y - from.y) / len };
+    const line: RunFrame = { ...frame, origin: from, u, n: { x: -u.y, y: u.x } };
+    out.push({ key: `spout-${it.id}`, axes: [line.u, line.n], faces: boxFaces(line, 0, len, -0.8, 0.8, top, top + 1.4, steel) });
   }
   if (!hasShower(it)) return out;
 

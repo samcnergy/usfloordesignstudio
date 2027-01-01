@@ -17,7 +17,7 @@ export function FixtureInspector({ item, design, update }: { item: PlacedItem; d
   const set = (patch: Partial<ShowerSpec>) => update({ shower: { ...sp, ...patch } });
   const fc = item.tubFaucet ?? defaultTubFaucet(item);
   const setFc = (patch: Partial<TubFaucet>) => update({ tubFaucet: { ...fc, ...patch } });
-  const chips = <T extends string>(label: string, value: T, options: readonly (readonly [T, string])[], on: (v: T) => void) => (
+  const chips = <T extends string>(label: string, value: T | null, options: readonly (readonly [T, string])[], on: (v: T) => void) => (
     <div className="field">
       <span className="field-label">{label}</span>
       <div className="chips">{options.map(([v, text]) => <button key={v} className={`chip ${value === v ? "chip-on" : ""}`} onClick={() => on(v)}>{text}</button>)}</div>
@@ -34,7 +34,7 @@ export function FixtureInspector({ item, design, update }: { item: PlacedItem; d
       {tub && !item.shower && (
         <>
           {chips("Tub faucet", fc.mount, [["floor", "Floor-mounted"], ["wall", "On the wall"], ["deck", "On the tub"]] as const, (v) => setFc({ mount: v }))}
-          {fc.mount !== "wall" && chips("Faucet side", fc.side, [...SIDES, ["front", "Front"]] as const, (v) => setFc({ side: v }))}
+          {fc.mount !== "wall" && chips("Faucet spot", fc.at ? null : fc.side, [...SIDES, ["front", "Front"]] as const, (v) => setFc({ side: v, at: undefined }))}
         </>
       )}
       {(!tub || item.shower) && (

@@ -25,7 +25,7 @@ import type { SinkSpec } from "@/lib/finishes";
 import { MEP_KINDS, type MepItem } from "@/lib/mep";
 import { BASE_TOP, COUNTER_STYLES, CENTERLINE_STYLES, OVERHANG, applianceDoors, doorReach, centerlines, counterOutlines, openingStops, planLine, planTiers } from "@/lib/plan";
 import { FixturePlan } from "./FixtureArt";
-import { sinkCenter, sinkCenters } from "@/lib/bath";
+import { sinkCenter, sinkCenters, tubFaucetAt } from "@/lib/bath";
 import { vanitySpec } from "@/lib/ready-vanities";
 import { centerOf } from "@/lib/plan";
 import type { DrawTarget, ViewProps } from "./ElevationView";
@@ -965,6 +965,13 @@ export function PlanView({ design, catalog, selectedId, selectedIds, problemIds,
       {!print && onTargetDown && (design.partitions ?? []).filter((p) => isSelected(p.id)).flatMap((p) => [["end0", p.x0, p.y0], ["end1", p.x1, p.y1]].map(([kind, x, y]) => (
         <circle key={`${p.id}-${kind}`} cx={x as number} cy={y as number} r={fs * 0.75} fill="#FFFFFF" stroke={SELECT} strokeWidth={0.8} onPointerDown={down({ kind: kind as "end0" | "end1", id: p.id })} style={{ cursor: "crosshair" }} />
       )))}
+      {!print && onTargetDown && design.items.map((it) => {
+        const f = frames.get(it.run), fc = tubFaucetAt(it);
+        if (!f || !fc) return null;
+        const p = pointOn(f, fc.s, fc.t);
+        const on = isSelected(it.id);
+        return <circle key={`faucet-${it.id}`} cx={p.x} cy={p.y} r={Math.max(3.2, fs * 0.8)} fill={on ? SELECT : "#FFFFFF"} fillOpacity={on ? 0.25 : 0} stroke={on ? SELECT : "none"} strokeWidth={0.8} onPointerDown={down({ kind: "faucet", id: it.id })} style={{ cursor: "move" }}><title>Drag the faucet</title></circle>;
+      })}
       {!!notes?.length && <NotesLayer notes={notes} fs={fs} isSelected={isSelected} down={onTargetDown ? down : undefined} />}
       {box && (
         <rect

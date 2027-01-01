@@ -24,7 +24,7 @@ import { DRAG_TYPE, ItemMenu, dimsText, type AddSpec } from "./ItemMenu";
 import { Pencil } from "./Pencil";
 import { NoteInspector, PartitionInspector, SurfaceInspector, newFinish } from "./SurfaceInspector";
 import { MATERIALS_FOR, finishesOf, type FinishUse, type Material } from "@/lib/finishes";
-import { PARTITION_THICKNESS, dragFree, hangAt, keyNotes, moveAll, movePartition, openingAt, openingCenter, placeAt, removePartition, setNote, setPartition, turnPiece, wallEnd } from "@/lib/free";
+import { PARTITION_THICKNESS, dragFree, faucetPlumbing, hangAt, moveFaucet, keyNotes, moveAll, movePartition, openingAt, openingCenter, placeAt, removePartition, setNote, setPartition, turnPiece, wallEnd } from "@/lib/free";
 import { DEMO_ITEMS } from "@/lib/demo";
 import { newSoffit } from "@/lib/soffit";
 import { doorReach } from "@/lib/plan";
@@ -303,7 +303,10 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
 
   // ---------- edits ----------
   const updateItem = useCallback(
-    (id: string, patch: Partial<PlacedItem>) => apply((d) => dropEmptyRuns({ ...d, items: d.items.map((i) => (i.id === id ? { ...i, ...patch } : i)) })),
+    (id: string, patch: Partial<PlacedItem>) => apply((d) => {
+      const next = dropEmptyRuns({ ...d, items: d.items.map((i) => (i.id === id ? { ...i, ...patch } : i)) });
+      return patch.tubFaucet ? faucetPlumbing(d, next, id) : next;
+    }),
     [apply],
   );
   const updateOpening = useCallback(
@@ -688,7 +691,7 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
       }
     }
     // Shift or Ctrl/Cmd click adds a piece to the selection, or takes it out again
-    const grip = target.kind === "end0" || target.kind === "end1" || target.kind === "tip";
+    const grip = target.kind === "end0" || target.kind === "end1" || target.kind === "tip" || target.kind === "faucet";
     const additive = !grip && (e.shiftKey || e.metaKey || e.ctrlKey);
     let group: Set<string> | null = null;
     let collapseTo: string | null = null;
@@ -699,7 +702,7 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
       }
       group = new Set([target.id, ...selectedIds]);
       selectAll([...group]);
-    } else if (multi && selectedIds.has(target.id)) {
+    } else if (multi && target.kind !== "faucet" && selectedIds.has(target.id)) {
       // dragging one of several moves them all
       group = selectedIds;
       collapseTo = target.id;
@@ -796,6 +799,7 @@ export function Editor({ initial, catalog, persist, uploadPhoto, backHref }: Edi
           const next = plan ? openingAt(d, op, { x: c.x + dx, y: c.y + dy }) : { ...op, offset: Math.max(0, Math.min(frame.length - op.width, snap(op.offset + dx, 0.5))) };
           return { ...d, openings: d.openings.map((o) => (o.id === op.id ? next : o)) };
         }
+        if (target.kind === "faucet") return moveFaucet(d, target.id, dx, dy);
         if (target.kind === "mep") return moveAll(d, new Set([target.id]), dx, dy);
         if (target.kind === "partition") return movePartition(d, target.id, dx, dy);
         const wall = d.partitions?.find((x) => x.id === target.id);

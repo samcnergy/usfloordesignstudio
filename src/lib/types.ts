@@ -249,6 +249,8 @@ export interface ShowerSpec {
 export interface TubFaucet {
   mount: "floor" | "wall" | "deck";
   side: "left" | "right" | "back" | "front";
+  /** Where it was dragged to, from the middle of the tub: along the wall and out from it. Takes the place of `side`. */
+  at?: { s: number; t: number };
 }
 
 export interface PlacedItem {

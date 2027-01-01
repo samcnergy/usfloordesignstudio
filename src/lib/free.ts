@@ -7,6 +7,8 @@
 // they go to the nearest one, on the side they were dropped on.
 
 import { angleGap, angleOf, insideQuad, itemCenter, itemPlacement, itemQuad, nearestFreeOffset, nearestWall, partitionFaces, partitionLength, pointOn, roomShape, runFrame, sinkHost, solidWalls, verticalSpan, wrapAngle, type RunFrame, type Vec } from "./geometry";
+import { tubFaucetAt } from "./bath";
+import { defaultTubFaucet } from "./fixtures";
 import { mepOf, mepPoint, moveMep } from "./mep";
 import { cabinetTop, dragInPlan, dropEmptyRuns, itemRun, moveGroup, moveRun, putOnFloor, slideAlongRun, standsAlone, turnRun } from "./place";
 import type { DesignData, Opening, Partition, PlacedItem, PlanNote } from "./types";
@@ -250,6 +252,35 @@ export function removePartition(design: DesignData, id: string, makeId: () => st
   d = { ...d, partitions: d.partitions?.filter((p) => p.id !== id) };
   for (const { i, c } of at) if (i.mountHeight > 0) d = placeAt(d, i.id, c, makeId(), { drop: true });
   return d;
+}
+
+// ---------- a tub's faucet ----------
+
+/** The plumbing plan's faucet symbol follows the faucet it was laid out for. */
+export function faucetPlumbing(before: DesignData, after: DesignData, id: string): DesignData {
+  const a = before.items.find((i) => i.id === id), b = after.items.find((i) => i.id === id);
+  const fa = a && runFrame(before, a.run), fb = b && runFrame(after, b.run);
+  const was = a && tubFaucetAt(a), now = b && tubFaucetAt(b);
+  if (!after.mep || !fa || !fb || !was || !now || was.mount !== now.mount) return after;
+  const p = pointOn(fa, was.s, was.t), q = pointOn(fb, now.s, now.t);
+  return { ...after, mep: { ...after.mep, items: after.mep.items.map((m) => {
+    if (now.mount === "wall") return m.kind === "shower_valve" && m.tag === "TUB" && m.wall === a.run && Math.abs((m.offset ?? 0) - was.s) < 3 ? { ...m, offset: now.s } : m;
+    return m.kind === "tub_faucet" && m.x !== undefined && m.y !== undefined && dist({ x: m.x, y: m.y }, p) < 3 ? { ...m, x: q.x, y: q.y } : m;
+  }) } };
+}
+
+/** Drags a tub's faucet by (dx, dy) on the plan. It goes anywhere on the floor around the tub, along the wall, or around the rim. */
+export function moveFaucet(design: DesignData, id: string, dx: number, dy: number): DesignData {
+  const it = design.items.find((i) => i.id === id);
+  const f = it && runFrame(design, it.run);
+  const was = it && tubFaucetAt(it);
+  if (!it || !f || !was) return design;
+  const at = {
+    s: snap(was.s + dx * f.u.x + dy * f.u.y - it.offset - it.width / 2, 0.5),
+    t: snap(was.t + dx * f.n.x + dy * f.n.y - it.depth / 2, 0.5),
+  };
+  const next = { ...design, items: design.items.map((i) => (i.id === id ? { ...i, tubFaucet: { ...(it.tubFaucet ?? defaultTubFaucet(it)), at } } : i)) };
+  return faucetPlumbing(design, next, id);
 }
 
 // ---------- notes ----------

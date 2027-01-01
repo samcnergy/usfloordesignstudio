@@ -433,7 +433,7 @@ function layoutBathMep(design: DesignData, makeId: () => string): { mep: MepData
       const fc = tubFaucetAt(it);
       if (fc) {
         const q = at(fc.s, fc.t);
-        if (fc.mount === "wall" && wall) add({ kind: "shower_valve", tag: "TUB", aff: "Wall-mounted tub faucet, per its spec sheet", wall, offset: c });
+        if (fc.mount === "wall" && wall) add({ kind: "shower_valve", tag: "TUB", aff: "Wall-mounted tub faucet, per its spec sheet", wall, offset: fc.s });
         else add({ kind: "tub_faucet", tag: "TUB", aff: fc.mount === "floor" ? "Hot and cold up through the floor; rough-in per its spec sheet" : "On the tub deck, hot and cold below", x: q.x, y: q.y });
       }
     }
