@@ -41,7 +41,7 @@ export const DEFAULT_CAMERA: Camera3D = { turn: 35, tilt: 30, look: "line" };
 type V3 = { x: number; y: number; z: number };
 interface Plane { o: V3; a: V3; b: V3 }
 interface Face { pts: V3[]; fill: string; /** Only its detail is drawn, seen from either side. */ bare?: boolean; /** Which way it faces, for a face on its own; a solid works it out. */ out?: V3; detail?: { plane: Plane; node: ReactNode } }
-interface Solid { key: string; faces: Face[]; after?: V3[][]; axes: Vec[] }
+interface Solid { key: string; faces: Face[]; after?: V3[][]; axes: Vec[]; /** What a sink is set into, by the start of its key: drawn after it. */ into?: string[] }
 
 const sub = (p: V3, q: V3): V3 => ({ x: p.x - q.x, y: p.y - q.y, z: p.z - q.z });
 const cross = (p: V3, q: V3): V3 => ({ x: p.y * q.z - p.z * q.y, y: p.z * q.x - p.x * q.z, z: p.x * q.y - p.y * q.x });
@@ -123,7 +123,8 @@ function fixtureSolids(design: DesignData, it: PlacedItem, frame: RunFrame, colo
     const top = it.mountHeight + it.height + (sinkHost(design, it) ? 1.6 : 0);
     const f = boxFaces(frame, s0, s1, 0, D, sinkHost(design, it) ? top - 0.3 : it.mountHeight, top, white);
     f[4].detail = { plane: topPlane(frame, top), node: <BasinTop x={c} depth={D} w={0.3} /> };
-    out.push({ key: `sink-${it.id}`, axes, faces: f, after: [[flat(pointOn(frame, c, 2), top), flat(pointOn(frame, c, 2), top + 6), flat(pointOn(frame, c, 7), top + 6), flat(pointOn(frame, c, 7), top + 5)]] });
+    const host = sinkHost(design, it);
+    out.push({ key: `sink-${it.id}`, axes, faces: f, into: host ? [`item-${host.id}`, `counter-${it.run}-`] : undefined, after: [[flat(pointOn(frame, c, 2), top), flat(pointOn(frame, c, 2), top + 6), flat(pointOn(frame, c, 7), top + 6), flat(pointOn(frame, c, 7), top + 5)]] });
     return out;
   }
   if (it.style === "pedestal_sink") {
@@ -443,6 +444,8 @@ function drawOrder(parts: Solid[], c: ReturnType<typeof camera>, view: Vec): Sol
       else if (b1 <= a0 + EPS) separated = along > 0 ? -1 : 1;
       if (separated) return separated;
     }
+    if (b.s.into?.some((k) => a.s.key.startsWith(k))) return -1;
+    if (a.s.into?.some((k) => b.s.key.startsWith(k))) return 1;
     // over one another: the lower piece first
     if (a.z1 <= b.z0 + EPS) return -1;
     if (b.z1 <= a.z0 + EPS) return 1;
