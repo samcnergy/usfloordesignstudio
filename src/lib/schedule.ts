@@ -4,7 +4,7 @@
 // moldings, toe kicks and other order items at the end. Changes from the catalog size and the
 // hinge side of single-door pieces are listed, so the order can be checked line by line.
 
-import { itemLabel, runLabel } from "./geometry";
+import { itemLabel, itemName, runLabel } from "./geometry";
 import { planOrder } from "./plan";
 import { roomName } from "./sheets";
 import { showerSummary } from "./bath";
@@ -79,7 +79,7 @@ export function buildSchedule(catalog: Catalog, design: DesignData): ScheduleRow
         room,
         notes,
         label,
-        description: it.name,
+        description: itemName(it),
         size: `${fmtIn(it.width)} W x ${fmtIn(it.height)} H x ${fmtIn(it.depth)} D`,
         line,
         finish,

@@ -12,6 +12,7 @@
 import { bathProblems } from "./bath";
 import type { DesignData, Island, Opening, Partition, PlacedItem, Room, Wall, WallId } from "./types";
 import { liveOpenings } from "./types";
+import { fmtIn } from "./units";
 
 export interface Vec {
   x: number;
@@ -583,8 +584,14 @@ function num(v: number): string {
   return Number.isInteger(v) ? String(v) : String(Math.round(v * 100) / 100).replace(/^0\./, ".");
 }
 
+/** The vanity without a sink that comes with the program. It is made to any width, so its label and name follow the width typed. */
+export const isPlainVanity = (item: { productId?: string }) => !!item.productId?.startsWith("fx-vanity-");
+
+export const itemName = (item: Pick<PlacedItem, "name" | "width"> & { productId?: string }) => (isPlainVanity(item) ? `Vanity without a sink, ${fmtIn(item.width)} wide` : item.name);
+
 /** Shop label: the SKU for catalog products (B12, W3036, UT188424); built from the size for older designs. */
 export function itemLabel(item: Pick<PlacedItem, "code" | "style" | "category" | "width" | "height"> & { productId?: string }): string {
+  if (isPlainVanity(item)) return `VANITY${num(item.width)}`;
   if (item.productId) return item.code;
   if (item.style === "panel") return `${item.code}${num(item.height)}`;
   const showHeight = item.category === "wall" || item.category === "tall" || (item.category === "filler" && item.height !== 34.5);

@@ -15,7 +15,7 @@ import { fillLine, fillWall } from "@/lib/fill";
 import { KitchenWizard } from "./KitchenWizard";
 import { BathWizard } from "./BathWizard";
 import { FixtureInspector } from "./FixtureInspector";
-import { FIXTURE_LINE, withFixtureParts, withFixtures } from "@/lib/fixtures";
+import { FIXTURE_LINE, VANITY_BASES, vanityDoors, withFixtureParts, withFixtures } from "@/lib/fixtures";
 import { VANITY_LINE } from "@/lib/ready-vanities";
 import { isBath, roomTypeOf, showerSides } from "@/lib/bath";
 import { ROOM_NAME } from "@/lib/sheets";
@@ -37,7 +37,9 @@ import {
   insideQuad,
   insideRoom,
   isWall,
+  isPlainVanity,
   itemLabel,
+  itemName,
   itemPlacement,
   itemQuad,
   nearestFreeOffset,
@@ -1594,6 +1596,8 @@ function ItemInspector({
         .sort((a, b) => (a.height ?? 0) - (b.height ?? 0) || (a.width ?? 0) - (b.width ?? 0) || a.sku.localeCompare(b.sku))
     : [];
   const frame = runFrame(design, item.run);
+  const plainVanity = isPlainVanity(item);
+  const setVanityWidth = (width: number) => update({ width, doors: vanityDoors(width) });
   const wallHung = item.mountHeight > 0;
   const onFloorRun = itemRun(design, item);
   const alone = standsAlone(design, item);
@@ -1613,7 +1617,7 @@ function ItemInspector({
       <div className="insp-head">
         <div className="insp-label">{itemLabel(item)}</div>
         <div className="muted">
-          {item.name}
+          {itemName(item)}
           {line ? ` · ${lineTitle(catalog, line)}` : item.lineName ? ` · ${item.lineName}` : ""}
         </div>
         {product?.description && <div className="insp-desc">{product.description}</div>}
@@ -1626,7 +1630,18 @@ function ItemInspector({
         </div>
       )}
 
-      {siblings.length > 1 && (
+      {plainVanity && (
+        <div className="field">
+          <LengthInput id="it-w" label="Width" value={item.width} min={6} max={240} onChange={setVanityWidth} />
+          <div className="chips">
+            {VANITY_BASES.map((w) => (
+              <button key={w} className={`chip chip-size ${item.width === w ? "chip-on" : ""}`} aria-pressed={item.width === w} onClick={() => setVanityWidth(w)}>{w}&quot;</button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {!plainVanity && siblings.length > 1 && (
         <div className="field">
           <span className="field-label">{item.style === "ready_vanity" ? "Same collection" : "Other sizes"}</span>
           <div className="chips">
@@ -1648,7 +1663,7 @@ function ItemInspector({
         {!(onFloorRun && alone) && (
           <LengthInput id="it-off" label="From left end" value={item.offset} onChange={(v) => update({ offset: v })} hint={rightGap !== null ? `${fmtIn(rightGap)} to right end` : undefined} />
         )}
-        <LengthInput id="it-w" label="Exact width" value={item.width} min={0.5} max={120} onChange={(v) => update({ width: v })} />
+        {!plainVanity && <LengthInput id="it-w" label="Width" value={item.width} min={0.5} max={120} onChange={(v) => update({ width: v })} />}
         <LengthInput id="it-d" label="Depth" value={item.depth} min={0.5} max={item.category === "fixture" ? 96 : 48} onChange={(v) => update({ depth: v })} />
         {wallHung ? (
           <LengthInput id="it-m" label="Floor to bottom" value={item.mountHeight} min={1} max={design.room.ceiling} maxIs="the ceiling height" onChange={(v) => update({ mountHeight: v })} />

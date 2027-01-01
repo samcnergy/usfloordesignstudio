@@ -19,7 +19,8 @@ const fixture = (id: string, sku: string, name: string, style: Style, width: num
 
 const SHOWERS: [number, number][] = [[36, 36], [42, 36], [48, 36], [60, 32], [60, 36], [60, 42], [72, 36], [72, 42]];
 const TUBS: [number, number][] = [[60, 30], [60, 32], [66, 32], [72, 36]];
-const VANITY_BASES = [24, 30, 36, 48, 60];
+export const VANITY_BASES = [24, 30, 36, 48, 60, 72];
+export const vanityDoors = (width: number) => (width < 30 ? 1 : width <= 60 ? 2 : 4);
 const MIRRORS = [24, 30, 36, 48, 60, 72];
 
 export const FIXTURES: Product[] = [
@@ -30,7 +31,7 @@ export const FIXTURES: Product[] = [
   fixture("toilet", "TOILET", "Toilet, elongated", "toilet", 18, 29, 30, 40),
   fixture("toilet-round", "TOILET", "Toilet, round front", "toilet", 18, 27, 30, 41),
   fixture("pedestal", "SINK", "Pedestal sink", "pedestal_sink", 24, 20, 34, 50),
-  ...VANITY_BASES.map((w, i): Product => ({ ...fixture(`vanity-${w}`, `VANITY${w}`, `Vanity without a sink, ${w} wide`, "base", w, 21, 34.5, 45 + i), category: "vanity", doors: w < 30 ? 1 : 2, drawers: 0, shelves: 1 })),
+  ...VANITY_BASES.map((w, i): Product => ({ ...fixture(`vanity-${w}`, `VANITY${w}`, `Vanity without a sink, ${w} wide`, "base", w, 21, 34.5, 45 + i), category: "vanity", doors: vanityDoors(w), drawers: 0, shelves: 1 })),
   fixture("sink", "SINK", "Bathroom sink", "sink", 19, 17, 6, 52, 28),
   ...MIRRORS.map((w, i) => fixture(`mirror-${w}`, "MIRROR", `Mirror, ${w} wide`, "mirror", w, 1, 36, 60 + i, 42)),
 ];
