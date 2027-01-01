@@ -3,7 +3,7 @@
 // The right panel for what is not a piece: the floor and wall finishes with
 // their colors, a wall inside the room, and a note.
 
-import { MATERIALS_FOR, MATERIAL_NAME, USE_NAME, finishesOf, type FinishEntry, type FinishUse, type Material } from "@/lib/finishes";
+import { isPlank, layDirection, MATERIALS_FOR, MATERIAL_NAME, USE_NAME, finishesOf, type FinishEntry, type FinishUse, type Material } from "@/lib/finishes";
 import { setNote, setPartition } from "@/lib/free";
 import { partitionFaces, partitionLength } from "@/lib/geometry";
 import type { DesignData, Partition, PlanNote } from "@/lib/types";
@@ -20,15 +20,15 @@ export const MATERIAL_COLORS: Record<Material, [string, string][]> = { tile: TIL
 /** A finish as first put down: its first color, and a common size for the pattern. */
 export function newFinish(material: Material, prev?: FinishEntry): FinishEntry {
   const [color, hex] = MATERIAL_COLORS[material][material === "paint" ? 5 : 1];
-  const plank = ["wood", "vinyl", "laminate"].includes(material);
+  const plank = isPlank(material);
   const size = ["paint", "carpet", "other"].includes(material) ? undefined : plank ? { w: 7, l: 48 } : { w: 12, l: 24 };
-  return prev?.material === material ? { ...prev, hex: prev.hex ?? hex, color: prev.color ?? color } : { material, color, hex, size };
+  return prev?.material === material ? { ...prev, hex: prev.hex ?? hex, color: prev.color ?? color } : { material, color, hex, size, direction: prev?.direction };
 }
 
 export function SurfaceInspector({ design, use, apply, remove }: { design: DesignData; use: FinishUse; apply: Apply; remove: () => void }) {
   const e = finishesOf(design).uses[use];
   const set = (next: FinishEntry) => apply((d) => { const f = finishesOf(d); return { ...d, finishes: { ...f, uses: { ...f.uses, [use]: next } } }; });
-  const plank = !!e && ["wood", "vinyl", "laminate"].includes(e.material);
+  const plank = !!e && isPlank(e.material);
   return (
     <div className="inspector">
       <div className="insp-head"><div className="insp-label">{USE_NAME[use]}</div></div>
@@ -59,6 +59,16 @@ export function SurfaceInspector({ design, use, apply, remove }: { design: Desig
             <div className="grid2">
               <LengthInput id="sf-w" label={plank ? "Plank width" : "Tile width"} value={e.size.w} min={0.5} max={120} onChange={(w) => set({ ...e, size: { w, l: e.size!.l } })} />
               <LengthInput id="sf-l" label={plank ? "Plank length" : "Tile length"} value={e.size.l} min={0.5} max={120} onChange={(l) => set({ ...e, size: { w: e.size!.w, l } })} />
+            </div>
+          )}
+          {use === "floor" && e.size && e.size.w !== e.size.l && (
+            <div className="field">
+              <span className="field-label">Direction</span>
+              <div className="chips">
+                {(["horizontal", "vertical"] as const).map((dir) => (
+                  <button key={dir} className={`chip ${layDirection(e) === dir ? "chip-on" : ""}`} aria-pressed={layDirection(e) === dir} onClick={() => set({ ...e, direction: dir })}>{dir === "horizontal" ? "Horizontal" : "Vertical"}</button>
+                ))}
+              </div>
             </div>
           )}
           <div className="insp-actions"><button className="btn btn-danger" onClick={remove}>Remove</button></div>

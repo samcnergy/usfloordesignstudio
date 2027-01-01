@@ -24,6 +24,7 @@ import { BASE_TOP, OpeningFront, counterRuns, mergeSpans } from "./ElevationView
 import { BasinTop, ReadyVanityFront, ShowerFloor, ShowerFrontGlass, ShowerWallArt, TubTop, VanityTop } from "./FixtureArt";
 import { vanitySpec } from "@/lib/ready-vanities";
 import { BUILT_WALL, CURB_H, CURB_W, SEAT_HEIGHT, hasShower, isFreestandingTub, seatRect, showerFront, showerOf, showerSides, sinkCenter, sinkCenters, tiledWalls, tubFaucetAt } from "@/lib/bath";
+import { FloorPattern } from "./FinishSymbols";
 import { PaintDefs, counterPaint, finishPaint } from "./paint";
 
 export interface Camera3D {
@@ -81,6 +82,8 @@ function boxFaces(frame: RunFrame, s0: number, s1: number, t0: number, t1: numbe
 /** The plane of a run's face at depth t: local x is s along the run, local y is -z (as the front views draw). */
 const frontPlane = (frame: RunFrame, t: number): Plane => ({ o: flat(pointOn(frame, 0, t)), a: flat(frame.u), b: { x: 0, y: 0, z: -1 } });
 /** A level plane at height z: local x is s along the run, local y is t into the room. */
+/** The floor itself, in room coordinates. */
+const FLOOR_PLANE: Plane = { o: { x: 0, y: 0, z: 0 }, a: { x: 1, y: 0, z: 0 }, b: { x: 0, y: 1, z: 0 } };
 const topPlane = (frame: RunFrame, z: number): Plane => ({ o: flat(pointOn(frame, 0, 0), z), a: flat(frame.u), b: flat(frame.n) });
 
 /** An upright solid on any outline that bulges outward (a toilet bowl, a freestanding tub), `foot` narrower at the bottom. */
@@ -284,7 +287,7 @@ function solids(design: DesignData, catalog: Catalog, look: Camera3D["look"], fa
 
   // the floor and the walls in the colors picked for them
   const uses = color ? design.finishes?.uses : undefined;
-  if (uses?.floor?.hex) walls.unshift({ key: "floor", axes: [], faces: [{ pts: shape.inner.map((p) => flat(p)), fill: uses.floor.hex, out: { x: 0, y: 0, z: 1 } }] });
+  if (uses?.floor?.hex) walls.unshift({ key: "floor", axes: [], faces: [{ pts: shape.inner.map((p) => flat(p)), fill: uses.floor.hex, out: { x: 0, y: 0, z: 1 }, detail: { plane: FLOOR_PLANE, node: <FloorPattern design={design} entry={uses.floor} clipId="floor-clip-3d" /> } }] });
   const wallHex = uses?.walls?.hex ?? (color ? "#FBFAF7" : "#FFFFFF");
   for (const s of walls) if (s.key.startsWith("wall-")) s.faces[0].fill = wallHex;
 

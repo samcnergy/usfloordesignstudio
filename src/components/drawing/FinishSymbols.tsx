@@ -3,10 +3,10 @@
 // Finish plan graphics (K&B drawing standards, Chapter 10): the finish symbol, a
 // Greek cross of wall boxes around a screened circle for the floor, with the
 // ceiling above and the base below; tags with a leader ending in a dot for the
-// backsplash; and the floor pattern in a light line.
+// backsplash; and the floor pattern.
 
-import { backsplashAreas, type FinishData, type FinishUse } from "@/lib/finishes";
-import { pointOn, roomShape, solidWalls, type Vec } from "@/lib/geometry";
+import { backsplashAreas, isPlank, layDirection, type FinishData, type FinishEntry, type FinishUse } from "@/lib/finishes";
+import { pointOn, pointsAttr, roomShape, solidWalls, type Vec } from "@/lib/geometry";
 import type { DesignData } from "@/lib/types";
 
 const INK = "#000000";
@@ -76,22 +76,37 @@ export function BacksplashTags({ design, b, keyText, counterThick }: { design: D
   );
 }
 
-/** The floor pattern, light: a tile grid, or plank joints with staggered ends. */
-export function FloorPattern({ design, size, kind, clipId }: { design: DesignData; size: { w: number; l: number }; kind: "grid" | "plank"; clipId: string }) {
-  const B = roomShape(design.room).bounds;
-  const lines: React.ReactNode[] = [];
-  const w = Math.max(2, size.w);
-  const l = Math.max(2, size.l);
-  if (kind === "grid") {
-    for (let x = B.x0; x <= B.x1; x += w) lines.push(<line key={`x${x}`} x1={x} y1={B.y0} x2={x} y2={B.y1} />);
-    for (let y = B.y0; y <= B.y1; y += l) lines.push(<line key={`y${y}`} x1={B.x0} y1={y} x2={B.x1} y2={y} />);
-  } else {
-    // planks run left to right; end joints stagger by a third of a plank
-    let row = 0;
-    for (let y = B.y0; y <= B.y1; y += w, row++) {
-      lines.push(<line key={`r${y}`} x1={B.x0} y1={y} x2={B.x1} y2={y} />);
-      for (let x = B.x0 + ((row % 3) * l) / 3; x <= B.x1; x += l) lines.push(<line key={`j${y}-${x}`} x1={x} y1={y} x2={x} y2={y + w} />);
-    }
+/** A joint line that shows on the floor's color: darker on a light floor, lighter on a dark one. */
+function jointColor(hex?: string): string {
+  const n = /^#[0-9a-f]{6}$/i.test(hex ?? "") ? parseInt(hex!.slice(1), 16) : 0xffffff;
+  const c = [n >> 16, (n >> 8) & 255, n & 255];
+  const light = c[0] * 0.3 + c[1] * 0.59 + c[2] * 0.11 > 95;
+  return `rgb(${c.map((v) => Math.round(light ? v * 0.5 : v + (255 - v) * 0.5)).join(",")})`;
+}
+
+/** The floor pattern: a tile grid, or plank joints with staggered ends, laid the way the finish says. On paper the floor is white and its lines gray. */
+export function FloorPattern({ design, entry, clipId, paper }: { design: DesignData; entry: FinishEntry; clipId: string; paper?: boolean }) {
+  const { inner, bounds: B } = roomShape(design.room);
+  if (!entry.size) return null;
+  const across = layDirection(entry) === "horizontal";
+  const size = { w: Math.max(0.5, entry.size.w), l: Math.max(0.5, entry.size.l) };
+  const short = Math.min(size.w, size.l), long = Math.max(size.w, size.l);
+  // a runs along the long side of the plank or tile, b across it
+  const [a0, a1, b0, b1] = across ? [B.x0, B.x1, B.y0, B.y1] : [B.y0, B.y1, B.x0, B.x1];
+  const line = (a: number, b: number, c: number, d: number) => (across ? `M${a} ${b}L${c} ${d}` : `M${b} ${a}L${d} ${c}`);
+  const path: string[] = [];
+  const plank = isPlank(entry.material);
+  let row = 0;
+  for (let b = b0; b <= b1; b += short, row++) {
+    path.push(line(a0, b, a1, b));
+    // plank ends stagger by a third of a plank
+    if (plank) for (let a = a0 + ((row % 3) * long) / 3; a <= a1; a += long) path.push(line(a, b, a, b + short));
   }
-  return <g clipPath={`url(#${clipId})`} stroke="#B4B6B8" strokeWidth={0.18}>{lines}</g>;
+  if (!plank) for (let a = a0; a <= a1; a += long) path.push(line(a, b0, a, b1));
+  return (
+    <>
+      <defs><clipPath id={clipId}><polygon points={pointsAttr(inner)} /></clipPath></defs>
+      <path d={path.join("")} clipPath={`url(#${clipId})`} fill="none" stroke={paper ? "#77797C" : jointColor(entry.hex)} strokeWidth={paper ? 0.28 : 0.45} />
+    </>
+  );
 }

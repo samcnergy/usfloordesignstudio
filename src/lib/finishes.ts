@@ -43,7 +43,14 @@ export interface FinishEntry {
   installedBy?: string;
   /** Floor and backsplash tile or plank size, W x L inches, for the pattern drawn on the plan. */
   size?: { w: number; l: number };
+  /** Floor: which way the long side of the plank or tile runs on the plan. */
+  direction?: LayDirection;
 }
+
+export type LayDirection = "horizontal" | "vertical";
+export const isPlank = (m: Material) => m === "wood" || m === "vinyl" || m === "laminate";
+/** Until the designer picks: planks run across the plan, and tile lies the way its size was typed, width across. */
+export const layDirection = (e: FinishEntry): LayDirection => e.direction ?? (isPlank(e.material) || (!!e.size && e.size.w > e.size.l) ? "horizontal" : "vertical");
 
 /** The sink and faucet as the fabricator needs them for the countertop plan (sizes from the spec sheets). */
 export interface SinkSpec {

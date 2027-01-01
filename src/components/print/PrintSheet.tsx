@@ -26,7 +26,7 @@ import { ShowerSheetPlan, ShowerWallDrawing } from "@/components/drawing/ShowerD
 import { CabinetSection, EdgeDetail, sectionRun } from "@/components/drawing/Details";
 import { GROUP_NAME, GROUP_ORDER, MEP_KINDS, TAG_MEANING, mepKey, mepOf, type MepItem, type MepSpec } from "@/lib/mep";
 import { MepLegendGlyph } from "@/components/drawing/MepSymbols";
-import { FINISH_USES, MATERIAL_NAME, USE_NAME, finishKeys, finishQuantity, finishesOf, hasFinishes, type FinishData, type FinishUse } from "@/lib/finishes";
+import { FINISH_USES, MATERIAL_NAME, USE_NAME, finishKeys, finishQuantity, finishesOf, hasFinishes, layDirection, type FinishData, type FinishUse } from "@/lib/finishes";
 import { buildSchedule, type ScheduleRow } from "@/lib/schedule";
 import {
   FIRM, GENERAL_NOTES, INTERPRETATION, LIABILITY, PAPER, PLAN_SCALES, SCALES, copyright, drawingArea, fitScale, initials, roomName, sheetId,
@@ -789,7 +789,7 @@ function FinishSchedule({ design, fin, keys, room, thick, sheet, directions }: {
               <tr key={key}>
                 <td className="tabular"><b>{key}</b></td>
                 <td>{room}</td>
-                <td>{e.description || MATERIAL_NAME[e.material]} ({uses.map((u) => USE_NAME[u].toLowerCase()).join(", ")}){e.size ? `, ${e.size.w}" x ${e.size.l}"` : ""}</td>
+                <td>{e.description || MATERIAL_NAME[e.material]} ({uses.map((u) => USE_NAME[u].toLowerCase()).join(", ")}){e.size ? `, ${e.size.w}" x ${e.size.l}"${uses.includes("floor") && e.size.w !== e.size.l ? `, laid ${layDirection(e) === "horizontal" ? "horizontally" : "vertically"} on the plan` : ""}` : ""}</td>
                 <td>{e.manufacturer ?? ""}</td>
                 <td>{e.product ?? ""}</td>
                 <td>{e.color ?? ""}</td>

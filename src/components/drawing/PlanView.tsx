@@ -360,19 +360,8 @@ export function PlanView({ design, catalog, selectedId, selectedIds, problemIds,
       </defs>
       <polygon points={floor} fill={(!mono && uses?.floor?.hex) || "#FFFFFF"} />
       {mono || uses?.floor?.size ? null : <polygon points={floor} fill="url(#floorgrid)" />}
-      {!mono && uses?.floor?.size && (
-        <>
-          <defs><clipPath id="floor-clip"><polygon points={floor} /></clipPath></defs>
-          <FloorPattern design={design} size={uses.floor.size} clipId="floor-clip" kind={["wood", "vinyl", "laminate"].includes(uses.floor.material) ? "plank" : "grid"} />
-        </>
-      )}
-      {finish?.data.uses.floor?.size && (
-        <>
-          <defs><clipPath id="finish-floor-clip"><polygon points={floor} /></clipPath></defs>
-          <FloorPattern design={design} size={finish.data.uses.floor.size} clipId="finish-floor-clip"
-            kind={["wood", "vinyl", "laminate"].includes(finish.data.uses.floor.material) ? "plank" : "grid"} />
-        </>
-      )}
+      {!mono && uses?.floor && <FloorPattern design={design} entry={uses.floor} clipId="floor-clip" />}
+      {finish?.data.uses.floor && <FloorPattern design={design} entry={finish.data.uses.floor} clipId="finish-floor-clip" paper />}
 
       {shape.walls.map((w) => {
         const band = pointsAttr([w.origin, w.end, w.outerEnd, w.outerStart]);
